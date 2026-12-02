@@ -1,5 +1,5 @@
-//! SQL file IO stays off the UI thread. In-process saves are serialized and
-//! existing content is checked before replacement; external edits are preserved.
+//! SQL file IO runs off the UI thread. Cooperating writers reserve the original
+//! file, and compare its contents again immediately before atomic replacement.
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -65,6 +65,24 @@ fn destination(path: &Path, expected: Option<Version>) -> Result<PathBuf, Error>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Changed),
         Err(_) => Err(Error::Io("Cannot inspect this SQL file")),
     }
+}
+
+// Reserve the original file until its verified replacement has completed. The
+// operating system releases the reservation if this process exits mid-save.
+#[cfg(unix)]
+fn reserve(file: &fs::File) -> std::io::Result<()> {
+    file.try_lock().map_err(Into::into)
+}
+
+#[cfg(windows)]
+fn reserve(file: &fs::File) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::LockFile;
+    // A byte beyond our maximum document size lets other handles read every SQL byte.
+    if unsafe { LockFile(file.as_raw_handle(), MAX_SQL_BYTES as u32 + 1, 0, 1, 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -181,20 +199,28 @@ pub fn save(path: &Path, sql: &str, expected: Option<Version>) -> Result<Version
         .map_err(|_| Error::Io("SQL file writer is unavailable"))?;
     let target = destination(path, expected)?;
     let parent = target.parent().ok_or(Error::Io("Invalid SQL file path"))?;
+    // Keep the descriptor (and its OS reservation) live until the rename finishes.
+    let original = if expected.is_some() {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&target)
+            .map_err(|_| Error::Io("SQL file is not writable. Save to another file."))?;
+        reserve(&file).map_err(|_| {
+            Error::Io("Cannot reserve the SQL file for saving. Retry or save to another file.")
+        })?;
+        Some(file)
+    } else {
+        None
+    };
     let mut temp = tempfile::Builder::new()
         .prefix(".db-workbench-save-")
         .tempfile_in(parent)
         .map_err(|_| Error::Io("Cannot create temporary SQL file"))?;
     temp.write_all(sql.as_bytes())
         .map_err(|_| Error::Io("Cannot write SQL file"))?;
-    if expected.is_some() {
-        // Opening for write also honors ownership and ACL checks even when the directory is writable.
-        let original = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&target)
-            .map_err(|_| Error::Io("SQL file is not writable. Save to another file."))?;
-        preserve_metadata(&original, temp.as_file())?;
+    if let Some(file) = &original {
+        preserve_metadata(file, temp.as_file())?;
     }
     temp.as_file()
         .sync_all()
@@ -237,6 +263,63 @@ mod tests {
         assert_eq!(save(&path, "SELECT 3", Some(second)), Err(Error::Changed));
         assert_eq!(load(&path).unwrap().0, "SELECT external");
         assert_eq!(save(&path, "SELECT overwrite", None), Err(Error::Changed));
+    }
+    #[test]
+    fn another_process_cannot_replace_a_reserved_worksheet() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+        const FIXTURE: &str = "DB_WORKBENCH_TEST_RESERVED_SQL";
+        if let Some(path) = std::env::var_os(FIXTURE) {
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .unwrap();
+            super::reserve(&file).unwrap();
+            println!("WORKSHEET RESERVED");
+            std::io::stdout().flush().unwrap();
+            let mut release = String::new();
+            std::io::stdin().read_line(&mut release).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.sql");
+        let version = save(&path, "SELECT original", None).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sql_file::tests::another_process_cannot_replace_a_reserved_worksheet",
+                "--nocapture",
+            ])
+            .env(FIXTURE, &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert_ne!(
+                output.read_line(&mut line).unwrap(),
+                0,
+                "fixture exited before reserving the file"
+            );
+            if line.contains("WORKSHEET RESERVED") {
+                break;
+            }
+        }
+        let blocked = save(&path, "SELECT racing", Some(version));
+        let disk = load(&path).unwrap().0;
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        assert!(
+            blocked.is_err(),
+            "A concurrent process silently replaced the reserved original"
+        );
+        assert_eq!(disk, "SELECT original");
+        save(&path, "SELECT after_release", Some(version)).unwrap();
+        assert_eq!(load(&path).unwrap().0, "SELECT after_release");
     }
     #[test]
     fn failed_save_keeps_original_and_no_temporary_file() {

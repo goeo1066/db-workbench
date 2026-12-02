@@ -189,3 +189,5 @@ T-23 own-window 캡처는 참고 제품 기능을 모방하는 것이 아니라 
 시각 검수 수정의 단계 1→2→3 대조: DataGrip의 현재 데이터소스 문맥과 Postico의 간결한 연결 탐색 원칙에 맞춰 고정 PostgreSQL 표시를 실제 탭 프로필 설명으로 교정했다. 새 기능 범위를 늘리지 않고 연결 오인과 빈 상태 혼동을 제거한다.
 
 DataGrip, DBeaver, SQL Developer, Postico의 자산과 독립적으로 제작한 아이콘을 사용한다. OS별 패키지에 식별 아이콘이 실제로 들어갔는지 T-15에서 검사한다.
+
+T-21의 두 앱 동시 저장을 원래 충돌 대화상자, 파일 권한 보존 및 수정된 SQL을 열린 탭에 유지하는 요구와 대조했다. Windows는 파일 끝을 넘는 범위에 비차단 잠금을 둘 수 있다. 프로세스 또는 핸들 종료 시 OS가 이를 회수한다. [Microsoft File Locking](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfile)

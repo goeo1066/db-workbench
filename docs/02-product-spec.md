@@ -339,3 +339,5 @@ T-23 캡처 상세: 별도 integration helper가 macOS owner-PID로 찾은 windo
 실제 화면 검수 수정: 하단에는 현재 탭의 프로필명과 dialect 설명을 표시한다. JDBC metadata product 필드가 계약에 없으므로 검증된 DB product라는 표시는 하지 않는다. 첫 프로필 생성은 빈 sidebar의 New connection 주 액션으로 노출하고 검색만 비었을 때 No matching connections를 표시한다. 상태/행동에 기여하지 않는 반복 홍보 문구는 제거한다.
 
 DB Workbench 고유 아이콘은 두 플랫폼의 파일 관리자, Dock과 작업 표시줄에서 앱을 식별한다. 동일한 투명 PNG에서 ICNS와 여러 크기의 ICO를 만든다.
+
+T-21 기존 파일 저장은 동일 사용자 프로세스들 사이에서도 원본 파일 핸들을 교체 완료까지 예약한다. 탭이 기억하는 SHA와 디스크 내용을 다시 대조한다. macOS는 파일 잠금, Windows는 SQL 최대 크기 바깥의 한 바이트를 예약해 일반 편집기의 읽기를 방해하지 않는다. 새 파일은 기존의 덮어쓰기 없는 원자적 생성 경로를 사용한다. 다른 편집기와의 검출은 최종 SHA 확인 직전까지의 변경을 대상으로 한다.
