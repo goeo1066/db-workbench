@@ -1,0 +1,17 @@
+[workspace]
+members = ["crates/*"]
+default-members = ["crates/db-core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+repository = "https://github.com/goeo1066/db-workbench"
+
+[workspace.dependencies]
+jdbc-for-rust = { git = "https://github.com/goeo1066/jdbc-for-rust", rev = "3d1392a7cb98e174ba91c42267fedce4bdc77b9e" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

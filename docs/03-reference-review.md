@@ -17,7 +17,7 @@ DataGrip을 주 작업 흐름과 단축키의 기준으로 삼고, DBeaver는 JD
 
 DataGrip은 쿼리 파일/콘솔에서 실행 대상을 선택하고, 선택 SQL과 연결된 데이터 소스·세션을 이용하는 작업 흐름을 제공한다. 실행할 범위가 편집기에서 드러나는 점을 참고한다. [공식 Run queries](https://www.jetbrains.com/help/datagrip/run-a-query.html)
 
-적용: 02 §2/4의 세션 표시줄, 선택 범위 강조, 실행 당시 SQL snapshot, 연결 대상 표시. T-03/T-04/T-17로 검증한다. 차이: 초기 DB Workbench는 PostgreSQL parser가 정확히 한 문장으로 확인한 범위만 실행한다. DataGrip의 여러 문장 선택/스크립트 기능을 아직 지원하는 것으로 표시하지 않는다.
+적용: 02 §2/4의 세션 표시줄, 선택 범위 강조, 실행 당시 SQL snapshot, 연결 대상 표시. T-03/T-04/T-17로 검증한다. 차이: DB Workbench는 연결 dialect의 library guard가 단일 문장으로 확인한 범위만 실행한다. DataGrip의 여러 문장 선택/스크립트 기능을 아직 지원하는 것으로 표시하지 않는다.
 
 ### R-DG-02 — 편집기와 결과 중심 작업
 
@@ -147,3 +147,25 @@ Postico의 이전 버전 보안 문서는 사용자가 선택할 때 login keych
 ## 7. 메인 승인 기록
 
 2026-12-03: 01 전체 G/T/REQ 81항목 → 02 상세동작 → 03 공식근거 순서로 검토했다. 마지막 library SQL guard 소유권 불합치를 수정하고 재대조했다. `jdbc-for-rust/docs/API-CONTRACT.md` 9절의 동결사항과 `UI-CORE-CONTRACT.md`를 개발 경계로 적용한다. GPUI Kit 0.12.0 시제품을 먼저 실제 빌드하며 채택은 입력/그리드/양 OS 검증으로 결정한다. 단계4 개발을 시작하되 단계5 증거는 별도로 남긴다.
+
+
+## 추가 요구 참고·전체 정합성 재검토 — 2026-12-03, 단계 3
+
+Oracle 공식 [26ai JDBC 시작 안내](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/JDBC-getting-started.html)는 DB/JDBC/JDK 호환성을 별도 표로 다루며 19c와 26ai 대상의 driver 호환 정보를 제공한다. 이는 driver 가능성의 근거이며 DB Workbench 자체 통합 합격의 근거가 아니다. [Thin driver 설명](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/introducing-JDBC.html)의 TCP/TCPS 경로를 Oracle 연결 예제에 대응한다. T-19의 실제 인스턴스 시험은 여전히 필요하다.
+
+pgJDBC [공식 설정 안내](https://jdbc.postgresql.org/documentation/setup/)의 JAR classpath·서버 연결 설정은 공통 등록/worker 경로의 근거다. PG 10~최신 전체 버전에 대한 제품 호환성은 이 문서에서 추정하지 않고 T-20 매트릭스로 증명한다. Xerial [공식 README](https://github.com/xerial/sqlite-jdbc/blob/master/README.adoc)는 주요 OS native library를 JAR에 포함한다고 설명한다. SQLite 지원에서 JAR 외 native extraction/패키지 환경도 실제 양 OS에서 검증해야 한다.
+
+DataGrip의 action/console 흐름, DBeaver의 JDBC driver와 capability별 기능, Oracle Worksheet의 transaction affordance, Postico의 간결한 데이터 탐색 참고점은 기존 R 항목과 유지된다. 초안 복구의 저장 방식·용량·TTL은 참고제품 내부 구현을 추정한 것이 아니라 사용자 SQL유실 우려를 반영한 제품 설계이다.
+
+01의 G-01/T-04/T-12/T-19/T-20 및 ADD-DB/RELIABILITY/THEME → 02의 ADR-015~018 → 이 문서의 공식 근거 순으로 재검토했다. 기존 PostgreSQL-only 문장 검증 표현과 라이브러리 guard 책임의 충돌을 수정했다. Oracle을 단순 미래 옵션으로만 취급하지 않고 사용자 목표의 독립 검증 행으로 승격했다. SQLite에 PG TLS property를 적용하지 않으며 schema-less metadata와 dialect preview를 개발 지시한다. generic/document/graph 범위는 검증 상태와 미지원 경계를 노출한다. 성능 시험의 순서 조정은 기준 삭제가 아니다. 단계4 구현을 계속하고 각 미검증 항목을 NOT_RUN으로 유지한다.
+
+
+## 추가 설계 대조
+
+DataGrip의 실행 범위와 DBeaver의 DB별 탐색·쿼리 방식을 T-20에 다시 대조했다. Cassandra에서는 JDBC 드라이버가 제공하는 표 형식의 CQL 결과와 메타데이터를 사용할 수 있다. 등록할 드라이버 클래스는 `com.ing.data.cassandra.jdbc.CassandraDriver`이며 데이터 센터를 연결 URL에 명시할 수 있다. 권장 시험은 실제 Cassandra 노드의 값을 읽고 쓰는 것이다. [드라이버 공식 사용법](https://github.com/ing-bank/cassandra-jdbc-wrapper) · [DBeaver Cassandra](https://github.com/dbeaver/dbeaver/wiki/Cassandra) · [Apache Cassandra 실행 안내](https://cassandra.apache.org/doc/latest/cassandra/getting-started/cassandra-quickstart.html)
+
+T-12의 동시 실행 시험과 ADR-019를 검토했다. 프로필은 여러 프로세스가 공유하고 미저장 워크시트는 해당 앱에 귀속된다. 초안의 소유권은 재시작 뒤 충돌과 유실을 방지하기 위한 제품 설계다.
+
+추가 단계5 저장 검토: 메인 리뷰가 지적한 동시 저장 완료 순서 역전은 개발 결함으로 분류했다. 01 T-21→02 ADR-019→기존 SQL 유실 방지 목표를 순서대로 대조해 tab pending, background write 직렬화, content fingerprint 충돌 안내를 구현 지시했다. 이는 참고 제품의 내부 저장 구현을 추정하지 않는 독자 안전성 설계이며 파일 외부 writer 경쟁의 한계도 함께 명시한다.
+
+지속 타이핑의 recovery starvation 검토: idle-only debounce에는 최대 보존 지연이 없다는 설계 누락을 수정했다. 01 최대5초 checkpoint 시험→02 idle/maximum-age 정책→UI 변경 이벤트/저장 완료 이벤트 정합성 순으로 재검토했다. 부모 view의 매 글자 강제 repaint는 구현상의 불필요한 부담으로 분류해 상태 전환 때만 요청한다. 정밀 입력지연 측정의 후순위는 유지한다.

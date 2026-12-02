@@ -20,7 +20,7 @@ DB Workbench는 JDBC 기반의 로컬 데스크톱 SQL 작업 공간이다. 숙�
 | ADR-008 | GPUI는 P2 시제품 후보 | 한글·그리드·접근성·양 OS 실측 필요 | T-13/T-15 실패 시 대안 ADR |
 | ADR-009 | 초기 실행은 단일 문장/명시적 선택 | 미검증 SQL 스크립트 분리 실행 방지 | T-04 |
 | ADR-010 | 읽기 전용 결과와 bounded fetch | 초기 데이터 변경·메모리 위험을 제한 | T-05/T-07 |
-| ADR-011 | PostgreSQL 먼저, Oracle 후속 게이트 | 실제 검증 조합만 지원 | T-01/T-19 |
+| ADR-011 | PostgreSQL/Oracle/SQLite의 개별 호환성 게이트 | 실제 검증 조합만 지원 | T-01/T-19 |
 | ADR-012 | SQL 기록 기본 off, 초안 복구 opt-in | SQL 자체에 비밀·개인정보가 있을 수 있음 | T-12 |
 | ADR-013 | 비밀 참조를 profile ID와 connection identity에 결합 | endpoint/user/driver 변경 시 다른 DB로 비밀 자동 전송 방지 | T-03/T-11 |
 | ADR-014 | PostgreSQL TLS 기본 verify-full, 완화는 명시 동작 | 암호화뿐 아니라 서버 신원 검증을 기본 제공 | T-16 |
@@ -107,8 +107,8 @@ macOS ARM64와 Windows x64는 모두 대상이다. 지원 최소 OS·Java 배포
 초기 실행 규칙:
 
 1. 선택이 있으면 해당 UTF-8 범위를 강조하고 하나의 명령으로 실행한다.
-2. 선택이 없으면 문서 전체를 실행 대상으로 한다. 선택/전체 어느 경우든 PostgreSQL dialect parser로 전체 입력을 parse하여 정확히 한 문장인 경우만 허용한다.
-3. 드라이버가 여러 SQL을 받아 실행할 수 있으므로 앱 코어는 라이브러리가 공개한 단일 문장 검증 helper를 사용한다. 라이브러리 역시 모든 execute 진입에서 같은 PostgreSQL parser 정책을 강제한다. parse 실패 또는 여러 문장 검출은 명확히 거부하며 사용자 확인으로 우회하지 않는다. 이는 메인 리뷰에서 동결한 새 고수준 라이브러리 계약이며 기존 연구용 JDBC trait의 호환성을 변경한 것으로 표시하지 않는다.
+2. 선택이 없으면 문서 전체를 실행 대상으로 한다. 선택/전체 어느 경우든 연결 dialect의 library guard로 전체 입력을 검증하여 정확히 한 문장인 경우만 허용한다.
+3. 드라이버가 여러 SQL을 받아 실행할 수 있으므로 앱 코어는 라이브러리가 공개한 단일 문장 검증 helper를 사용한다. 라이브러리 역시 모든 execute 진입에서 같은 dialect별 single-statement 정책을 강제한다. parse 실패 또는 여러 문장 검출은 명확히 거부하며 사용자 확인으로 우회하지 않는다. 이는 메인 리뷰에서 동결한 새 고수준 라이브러리 계약이며 기존 연구용 JDBC trait의 호환성을 변경한 것으로 표시하지 않는다.
 4. 문자열, 주석, PostgreSQL dollar quote, Oracle PL/SQL 블록 안의 세미콜론을 단순 분리하지 않는다.
 5. 초기에는 파라미터 바인딩 API가 코어에 존재하고 UI 입력 방식은 명시 placeholder 지원 범위를 표시한다. 문자열 치환으로 SQL 값을 조립하지 않는다.
 6. 실행 중에도 편집은 가능하다. job에는 실행 당시 SQL snapshot의 식별자와 범위를 보관하고 현재 편집 buffer로 결과를 재해석하지 않는다.
@@ -232,9 +232,9 @@ secret_refs의 store_id는 profile ID뿐 아니라 connection identity에 바인
 
 SQLite 사용은 이 제품의 설계 결정이다. 참고 제품들이 모두 SQLite를 사용한다고 주장하지 않는다. SQLite는 다중 레코드 수정의 원자성, 스키마 마이그레이션, 키맵/프로필 조회에 적합하고 비밀은 저장하지 않는다. 단순 UI preference도 일관된 transaction 안에서 저장한다. 크래시 복구에 필요한 journaling을 사용하되 WAL/SHM/백업에도 비밀이 없다는 시험을 포함한다.
 
-### 제안 테이블
+### 로컬 스키마
 
-`schema_migrations(version, applied_at)`, `profiles(id, name, dialect, jdbc_url, username, driver_id, public_properties, secret_policy, created_at, updated_at)`, `drivers(id, path, hash, class_name, declared_version)`, `preferences(key, value, schema_version)`, `keybindings(action_id, platform, context, chord)`, `secret_refs(profile_id, connection_identity, property_key, store_id)`를 둔다. JSON 필드는 schema 검증을 거친다. secret_refs에는 실제 비밀이 없다. SQL/history는 후속 별도 테이블로 추가하고 MVP schema가 빈 SQL 기록을 자동 수집하지 않게 한다.
+SQLite의 `PRAGMA user_version`으로 스키마를 식별한다. v2의 `profiles(id, body)`는 검증된 JSON 프로필과 등록한 driver 파일들의 경로·SHA-256을 함께 저장한다. `preferences(id, body)`, `keybindings(action, chord)`, `secret_deletions(credential_key)`는 각각 설정, 단축키, OS 저장소에서 삭제할 자격 증명 키를 담는다. `drafts(tab_id, title, sql, profile_id, updated_at)`는 복구를 켰을 때만 작성한다. 비밀번호는 사용자 OS의 보안 저장소나 현재 프로세스의 메모리에 둔다.
 
 ### 저장 실패와 복구
 
@@ -293,3 +293,27 @@ macOS ARM64는 `.app` 구조/아이콘/runtime 자원 위치/실행 권한을 �
 각 검토 회차에 `review-<date>-<iteration>.md`를 작성한다. 필드는 요구 ID, 기대 동작, 구현 위치, 시험 명령/환경, 실제 결과, 상태, 문제 분류(계획/개발/환경), 수정 지시, 재시험, 관련 커밋이다. 01의 전체 목표와 81개 원문 항목 → 이 상세 기획 → 03의 참고/정합성 순서로 비교한다. planning issue이면 01→02→03을 갱신하고 이전 시험의 유효성을 다시 평가한다. development issue이면 수정 branch를 만들어 구현/시험을 재수행한다.
 
 모든 필수 항목이 증거로 통과하기 전에는 전체 완료를 선언하지 않는다. 환경·인증·실제 OS 장비 부족은 BLOCKED로 남기고 코드와 계획의 완료 상태를 따로 보고한다. 장기 작업 중에도 검증되지 않은 항목을 완료 처리하지 않는다.
+
+
+## 추가 요구 상세화 — 2026-12-03, 단계 2
+
+ADR-015: driver 등록과 제품 compatibility는 별개다. 프로필은 JAR 목록/hash·driver class·JDBC URL·user·공개 property·secret policy를 공통으로 가진다. PG 예제는 org.postgresql.Driver 및 jdbc:postgresql://host:5432/database, SQLite는 org.sqlite.JDBC 및 jdbc:sqlite:/absolute/path 또는 :memory:, Oracle은 oracle.jdbc.OracleDriver 및 jdbc:oracle:thin:@//host:1521/service를 제안한다. 예제를 선택할 때 URL/class만 명시적으로 변경하며 기존 암호를 새 대상에 자동전송하지 않는다. PG sslmode/sslrootcert는 PG에만 표시/전달하고 Oracle TCPS는 별도 URI와 지원 property/인증서 검증으로 처리한다. SQLite는 네트워크 TLS 상태를 표시하지 않는다.
+
+ADR-016: JDBC metadata capability와 SQL dialect를 분리한다. schema가 없는 SQLite에서 schema 선택을 강요하지 않고 table metadata를 직접 요청할 수 있어야 한다. 식별자는 dialect-aware preview_sql로 인용한다. Oracle은 FETCH FIRST, PG/SQLite는 LIMIT을 사용하며 실제 parser/driver 실패는 명확히 표시한다. SQL*Plus 명령과 PL/SQL, document/graph query languages는 단일 SQL문 정책의 우회 경로로 사용하지 않는다. Generic JDBC를 등록할 수 있더라도 parser/metadata/driver 조합이 검증되지 않았으면 실험 상태로 표시한다.
+
+ADR-017: SQL 복구는 실행 이력과 분리한 opt-in plaintext 저장이다. preferences의 recovery_enabled=false, retention_days=7이 기본이며 화면에 민감성/보존/삭제를 설명한다. editor 변경 revision과 1초 inactivity 또는 연속 입력 5초를 추적하고 dirty SQL만 background SQLite에 저장한다. 쓰기/삭제를 직렬화해 폐기 뒤 stale write가 복원되지 않게 한다. 복원은 title/sql/profile reference만 적용하고 session/transaction/query는 시작하지 않는다. 저장 실패는 탭을 유지하고 명시 파일 저장을 안내한다. 4 MiB/탭, 전체32 MiB/128탭 제한은 원문을 자동삭제하거나 잘라내는 근거가 아니다. 최초 dirty 상태에서 배너로 현재 복구 상태를 알린다.
+
+ADR-018: System/Light/Dark는 저장된 preference로 복원하며 System일 때 OS appearance 변경을 따른다. SQL token, NULL, disabled action, error, selected cell, modal의 가독성을 native inspection으로 확인한다. 키맵 편집은 유효성/중복을 검사하고 명확한 재시작 적용 안내로 editor 내부 기본 바인딩을 손상하지 않는다.
+
+실사용 안정성 우선순위: 연결→결과→metadata 실제 흐름, dirty/transaction/quit 보호, 마지막 다크 테마 확인 후 정밀 입력지연/RSS/강제종료 복구 시험. GUI thread는 JDBC·파일·SQLite·keyring 작업을 수행하지 않는다. 한 결과는 한 typed buffer만 보유하고 inspector/clipboard 복제는 명시 요청 시 bounded 값에만 수행한다. NoSQL/Graph 전용 UI는 향후 extension capability이고 일반 결과 그리드만으로 지원완료를 주장하지 않는다.
+
+
+ADR-019. 앱 인스턴스가 각자의 초안을 소유한다. 각 프로세스가 임의 UUID로 만든 빈 잠금 파일을 운영체제에서 독점 잠금한다. 새 탭에는 소유자 UUID와 탭 UUID를 함께 할당한다. 새 앱은 살아 있는 프로세스의 초안을 건너뛰고 잠금이 해제된 프로세스의 초안만 SQLite 트랜잭션에서 새 ID로 이전한다. 이전 형식 ID도 같은 방법으로 한 번 복구한다. 앱이 강제 종료되면 운영체제가 잠금을 해제한다. 초안의 기본 저장 정책과 보존 기간은 ADR-017을 따른다.
+
+ADR-020. Apache Cassandra 연결은 고급 JDBC 프로필과 CQL 중 JDBC가 반환하는 표 형식을 사용한다. 사용자는 full-bundle JAR과 데이터 센터를 지정한다. 일반 SQL과 겹치는 단일 CQL 문장을 검증하고 바인딩해서 전송한다. 드라이버가 수동 트랜잭션을 제공하지 않으면 해당 워크시트에서 Commit, Rollback, 수동 전환을 할 수 없도록 한다. 컬렉션, UDT 및 CQL batch의 편집은 별도 작업이다.
+
+ADR-021 — SQL 저장은 tab별 pending 상태로 중복 시작을 막는다. save 중 Close는 탭을 유지하며 재시도를 안내한다. 로드/저장 시 SHA-256 content fingerprint를 보관하고 파일 작업은 background에서 전역 write mutex를 통해 직렬화한다. 임시 파일 write+flush 뒤 fingerprint를 다시 비교하고 rename한다. 외부 수정/stale tab/존재하는 다른 파일과 충돌하면 기존 파일을 덮어쓰지 않고 Save to another file/Keep editing을 제시한다. 파일 picker 취소나 오류도 pending을 해제하며 탭을 유지한다. 이 방식은 앱 내부 stale overwrite를 막고 일반 외부 편집 충돌을 탐지하나, 비교 직후 rename 직전의 다른 프로세스 경쟁을 모든 OS에서 원자적으로 차단한다고 보장하지 않는다. 읽기/쓰기 모두 20 MiB로 제한하며 잘린 SQL을 저장하지 않는다.
+
+복구 checkpoint 보완: 1초 idle 또는 첫 미보존 수정 후 최대5초 중 먼저 도달한 조건으로 snapshot을 저장한다. 지속 입력으로 저장이 무기한 연기되지 않아야 하며, editor 자체 repaint와 dirty/recovery 상태 전환에 필요한 workspace repaint를 분리한다. 실패는 가시적으로 유지하고 새 편집 또는 사용자 명시 파일저장으로 복구한다.
+
+활성 JDBC 세션 상한의 기본값은 4이며 설정에서 1–32로 바꿀 수 있다. 연결을 준비하는 탭과 테스트 연결도 한 자리를 사용한다. 상한에 도달하면 기존 워크시트를 유지하고 새 연결 동작에서 해제 또는 설정 변경을 안내한다. 상한을 낮추어도 이미 열린 세션의 거래는 보존한다.

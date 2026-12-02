@@ -1,0 +1,20 @@
+#![allow(dead_code, unused_imports)]
+//! Native GPUI integration executable. Uses production view/controllers and a real
+//! bundled JDBC worker, without modifying the production entry point.
+#[path = "../src/actions.rs"]
+mod actions;
+#[path = "../src/forms.rs"]
+mod forms;
+#[path = "../src/grid.rs"]
+mod grid;
+#[path = "../src/parameters.rs"]
+mod parameters;
+#[path = "../src/sql_file.rs"]
+mod sql_file;
+mod app {
+    include!("../src/app.rs");
+    include!("support/native_driver.rs");
+}
+fn main() {
+    app::native_test_main();
+}
