@@ -509,3 +509,68 @@ fn migration_backs_up_a_readable_v1_snapshot_and_preserves_preferences() {
         1
     );
 }
+
+#[test]
+fn database_profiles_validate_the_driver_endpoint_and_its_properties() {
+    for url in [
+        "jdbc:postgresql://localhost/db?sslmode=verify-full&sslmode=disable",
+        "jdbc:postgresql://localhost/db?sslmode=disable",
+        "jdbc:postgresql://localhost/db?SSLMODE=disable",
+    ] {
+        let mut p = profile();
+        p.jdbc_url = url.into();
+        assert!(p.validate().is_err());
+    }
+    for (url, driver, dialect) in [
+        (
+            "jdbc:sqlite::memory:",
+            "org.sqlite.JDBC",
+            SqlDialect::SQLite,
+        ),
+        (
+            "jdbc:oracle:thin:@//localhost:1521/test",
+            "oracle.jdbc.OracleDriver",
+            SqlDialect::Oracle,
+        ),
+        (
+            "jdbc:oracle:thin:@tcps://localhost:2484/test",
+            "oracle.jdbc.OracleDriver",
+            SqlDialect::Oracle,
+        ),
+        (
+            "jdbc:neo4j://localhost:7687",
+            "org.neo4j.jdbc.Neo4jDriver",
+            SqlDialect::Generic,
+        ),
+    ] {
+        let mut p = profile();
+        p.jdbc_url = url.into();
+        p.driver_class = driver.into();
+        p.public_properties.clear();
+        assert_eq!(p.dialect(), dialect);
+        p.validate().unwrap();
+        p.public_properties
+            .insert("password".into(), "hidden".into());
+        assert!(p.validate().is_err());
+    }
+    for url in [
+        "jdbc:oracle:thin:user/pass@host:1521/test",
+        "jdbc:sqlite:relative.sqlite3",
+        "jdbc:neo4j://user:password@localhost/db",
+        "jdbc:other://localhost/db;password=p",
+    ] {
+        let mut p = profile();
+        p.public_properties.clear();
+        p.jdbc_url = url.into();
+        assert!(p.validate().is_err());
+    }
+    assert_eq!(
+        preview_sql(SqlDialect::SQLite, None, "a\"b", 10).unwrap(),
+        "SELECT * FROM \"a\"\"b\" LIMIT 10"
+    );
+    assert_eq!(
+        preview_sql(SqlDialect::Oracle, Some("APP"), "T", 3).unwrap(),
+        "SELECT * FROM \"APP\".\"T\" FETCH FIRST 3 ROWS ONLY"
+    );
+    assert!(preview_sql(SqlDialect::Generic, None, "unknown", 10).is_err());
+}
