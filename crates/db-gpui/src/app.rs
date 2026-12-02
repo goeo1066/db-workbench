@@ -101,6 +101,7 @@ pub struct Workbench {
     status_error: bool,
     storage_busy: bool,
     recovery_busy: bool,
+    recovery_retry_at: Option<Instant>,
     recovery_session: Option<core::RecoverySession>,
     draft_deletions: Vec<String>,
     test_worker: Option<ConnectionWorker>,
@@ -144,6 +145,7 @@ impl Workbench {
             status_error: false,
             storage_busy: true,
             recovery_busy: false,
+            recovery_retry_at: None,
             recovery_session: None,
             draft_deletions: vec![],
             test_worker: None,
@@ -216,7 +218,6 @@ impl Workbench {
         self.next_tab_id += 1;
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
-                .soft_wrap(false)
                 .language("sql")
                 .soft_wrap(false)
                 .line_number(true)
@@ -975,7 +976,10 @@ impl Workbench {
     }
 
     fn poll_recovery(&mut self, cx: &mut Context<Self>) {
-        if self.recovery_busy || self.recovery_session.is_none() {
+        if self.recovery_busy
+            || self.recovery_session.is_none()
+            || self.recovery_retry_at.is_some_and(|at| Instant::now() < at)
+        {
             return;
         }
         let deletions = std::mem::take(&mut self.draft_deletions);
@@ -1014,22 +1018,45 @@ impl Workbench {
         self.recovery_busy = true;
         cx.spawn(async move |this, cx| {
             let revision = pending.as_ref().map(|(id, revision, _)| (*id, *revision));
-            let result = cx.background_spawn(async move {
-                let store = Store::open_default()?;
-                for id in deletions { store.delete_draft(&id)?; }
-                if let Some((_, _, draft)) = pending { store.save_draft(&draft)?; }
-                Ok::<_, core::CoreError>(())
+            let (result, pending_deletions) = cx.background_spawn(async move {
+                let mut completed = 0;
+                let result = (|| {
+                    let store = Store::open_default()?;
+                    for id in &deletions {
+                        store.delete_draft(id)?;
+                        completed += 1;
+                    }
+                    if let Some((_, _, draft)) = pending {
+                        store.save_draft(&draft)?;
+                    }
+                    Ok::<_, core::CoreError>(())
+                })();
+                (result, deletions.into_iter().skip(completed).collect::<Vec<_>>())
             }).await;
             let _ = this.update(cx, |this, cx| {
                 this.recovery_busy = false;
+                this.draft_deletions.extend(pending_deletions);
+                let retry = matches!(result, Err(core::CoreError::Storage(_)));
+                this.recovery_retry_at = retry.then(|| Instant::now() + Duration::from_secs(5));
                 if let Some((id, revision)) = revision && let Some(tab) = this.tab_mut(id) {
-                    // Failed writes are retried after the next edit, avoiding a tight failure loop.
-                    tab.attempted_revision = revision;
+                    if !retry {
+                        tab.attempted_revision = revision;
+                    }
                     tab.recovery_failed = result.is_err();
-                    tab.checkpoint_pending_since = (tab.recovery_revision != revision).then(Instant::now);
-                    if result.is_ok() { tab.persisted_revision = revision; }
+                    if result.is_ok() {
+                        tab.persisted_revision = revision;
+                        tab.checkpoint_pending_since = (tab.recovery_revision != revision).then(Instant::now);
+                    }
                 }
-                if let Err(error) = result { this.message(format!("Recovery write failed: {error}. Save SQL explicitly; your tab remains open."), true, cx); }
+                if let Err(error) = result {
+                    this.quitting = false;
+                    let message = if retry {
+                        format!("Local recovery update failed. Retrying in five seconds. Existing drafts may remain on disk. {error}")
+                    } else {
+                        format!("Recovery write failed. Save this SQL to a file. {error}")
+                    };
+                    this.message(message, true, cx);
+                }
                 cx.notify();
             });
         }).detach();
@@ -1904,6 +1931,23 @@ impl Workbench {
     }
 
     fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty()
+            && !self.draft_deletions.is_empty()
+            && self.recovery_retry_at.is_some()
+        {
+            let weak = cx.entity().downgrade();
+            window.open_alert_dialog(cx, move |dialog, _, _| {
+                let weak = weak.clone();
+                dialog.title("Recovery cleanup is pending")
+                    .child("A previously saved SQL draft may remain on disk. Keep the app open to retry cleanup, or quit with the existing draft.")
+                    .show_cancel(true).ok_text("Quit with existing draft")
+                    .on_ok(move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| { this.allow_window_close = true; cx.quit(); });
+                        true
+                    })
+            });
+            return;
+        }
         self.quitting = true;
         self.continue_quit(window, cx);
     }
