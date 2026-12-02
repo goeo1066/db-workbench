@@ -1,0 +1,149 @@
+# DB Workbench — 3단계: 참고 제품 검토와 전체 정합성 재검토
+
+- 검토일: 2026-12-03 (Asia/Seoul)
+- 순서: 01 목표·시험 작성 → 02 상세 설계 작성 → 이 문서에서 공식 자료와 원문 전항목 재비교
+- 입력 문서 상태: 초기 요구사항 초안. 그 안의 제안과 현재 사용자의 직접 요청을 구별한다.
+- 현재 판정: 기획 기준선 작성 완료, 메인 검토 후 구현 지시 가능. 실제 제품/플랫폼 시험은 `NOT_RUN`이며 이 문서가 구현 통과 증거는 아니다.
+
+## 1. 조사 원칙과 참조 역할
+
+DataGrip을 주 작업 흐름과 단축키의 기준으로 삼고, DBeaver는 JDBC 범용성과 결과/트랜잭션 제어, Oracle SQL Developer는 worksheet와 연결의 명확한 관계, Postico 2는 간결한 macOS 사용 흐름을 참고한다. 특정 제품이 객관적으로 가장 현대적이라는 평가를 검증 사실로 기록하지 않는다. 사용자의 UX 선호를 설계 우선순위로 적용한다.
+
+공식 문서에서 확인한 동작과 이 제품에 새로 제안하는 설계를 분리했다. 화면 자산·아이콘·브랜드를 복사하지 않는다. URL은 원문 위치이며 문서 내용은 열람 시점 기준이다. 제품 기능·에디션·OS별 차이를 구별한다.
+
+## 2. 참고점별 적용과 차이
+
+### R-DG-01 — SQL 실행 대상과 연결 맥락
+
+DataGrip은 쿼리 파일/콘솔에서 실행 대상을 선택하고, 선택 SQL과 연결된 데이터 소스·세션을 이용하는 작업 흐름을 제공한다. 실행할 범위가 편집기에서 드러나는 점을 참고한다. [공식 Run queries](https://www.jetbrains.com/help/datagrip/run-a-query.html)
+
+적용: 02 §2/4의 세션 표시줄, 선택 범위 강조, 실행 당시 SQL snapshot, 연결 대상 표시. T-03/T-04/T-17로 검증한다. 차이: 초기 DB Workbench는 PostgreSQL parser가 정확히 한 문장으로 확인한 범위만 실행한다. DataGrip의 여러 문장 선택/스크립트 기능을 아직 지원하는 것으로 표시하지 않는다.
+
+### R-DG-02 — 편집기와 결과 중심 작업
+
+DataGrip의 편집기는 SQL 작성과 실행 동작을 같은 작업 공간에 둔다. 실행/파라미터 등 도구가 편집 맥락에 연결되어 있다. [공식 Code editor](https://www.jetbrains.com/help/datagrip/code-editor.html)
+
+적용: 연결 탐색기, SQL 탭, 결과/메시지 pane, 얇은 실행 toolbar를 기본 골격으로 삼는다. 명령 팔레트에서 같은 action을 호출한다. 02 §2/4/6, T-04/T-17. 후속: completion·formatter·explain·refactor는 별도 검증 범위로 두고 현재 toolbar에 가짜 action을 만들지 않는다.
+
+### R-DG-03 — OS별 키맵
+
+DataGrip은 macOS와 Windows의 기본 키맵을 따로 문서화하고 설정에서 변경할 수 있게 한다. Find Action, Find, Save, Undo/Redo, 탭 이동, Settings의 OS 차이를 참고했다. [공식 macOS keymap](https://www.jetbrains.com/help/datagrip/reference-keymap-mac-default.html), [공식 Windows keymap](https://www.jetbrains.com/help/datagrip/reference-keymap-win-default.html), [단축키 설정](https://www.jetbrains.com/help/datagrip/configuring-keyboard-and-mouse-shortcuts.html)
+
+적용: 02 §5의 action/context/OS 기반 키맵, 중복 감지, 메뉴/툴팁 동기화. T-17. 확인 한계: 일반 IDE keymap의 VCS Commit/rollback을 DB transaction commit/rollback으로 오인하지 않는다. Cmd+Enter 실행은 이 제품의 macOS 기본값으로 채택하고 공식 문서의 표시 keymap에 따른 정확한 DB action 대응은 실기 검증에 남긴다. F6 영역 이동은 제품 자체 정책이다.
+
+### R-DG-04 — 비밀번호 수명과 저장 위치
+
+DataGrip의 비밀번호 설정은 OS keychain, KeePass, 저장 안 함 등 선택을 제공하며 native keychain 옵션의 OS 적용 범위가 다르다. 연결 폼에서도 비밀번호 저장 수명을 선택할 수 있고, URL에 넣은 민감 값의 평문 노출을 주의하도록 설명한다. [공식 Passwords](https://www.jetbrains.com/help/datagrip/reference-ide-settings-password-safe.html), [Data Sources and Drivers](https://www.jetbrains.com/help/datagrip/data-sources-and-drivers-dialog.html)
+
+적용: 02 §3/10에서 비밀과 일반 설정 분리, 저장 안 함/앱 동안/OS store 정책, URL 비밀 분리·저장 차단. T-06/T-10/T-11. 차이: Windows Credential Manager는 DB Workbench의 설계 선택이며 DataGrip Windows가 그 방식을 쓴다고 주장하지 않는다. SQLite 역시 독자 설계다.
+
+### R-DB-01 — batch fetch와 부분 결과
+
+DBeaver는 결과 fetch size와 다음 구간 읽기를 설정하고 결과의 일부를 점진적으로 탐색하는 기능을 제공한다. [공식 Data Editor preferences](https://dbeaver.com/docs/dbeaver/Data-Editor-preferences/), [공식 Data Editor](https://dbeaver.com/docs/dbeaver/Data-Editor/)
+
+적용: 02 §6/11의 batch size, 로드 행 수, 다음 배치, 상한·잘림 표시. T-07. 차이: DB Workbench는 MVP에서 fetch all을 기본 제공하지 않고 행/바이트 상한을 함께 적용한다. 가상화가 driver의 전체 버퍼링을 막는다고 가정하지 않는다. 서버-side ordering이나 결과 편집은 후속 범위다.
+
+### R-DB-02 — 명시적 transaction mode
+
+DBeaver는 Auto-commit과 Manual commit 상태를 구분하고 Commit/Rollback 및 미완료 변경 표시를 제공한다. [공식 Transaction mode](https://dbeaver.com/docs/dbeaver/Auto-and-Manual-Commit-Modes/)
+
+적용: 02 §7/8의 상시 모드 표시, 수동 transaction 종료 선택, Unknown 상태. T-09. 차이: Smart commit이나 production 자동 정책은 초기 버전에 그대로 가져오지 않는다. SQL 첫 단어로 쓰기 여부를 판정해 임의 모드 전환하지 않는다. 환경 label은 사용자에게 정보를 주지만 DB 권한을 대체하지 않는다.
+
+### R-DB-03 — 실행과 취소의 상세 설정
+
+DBeaver의 SQL 실행 설정은 쿼리 timeout, 결과 fetch 및 스크립트의 transaction/error 정책을 구분한다. [공식 SQL execution](https://dbeaver.com/docs/dbeaver/SQL-Execution/)
+
+적용: 02 §7의 연결/query/fetch timeout 구분, 취소 요청과 완료 구분. T-08. 차이: 스크립트 병렬 실행/commit 방식은 MVP에 넣지 않는다. 세션당 한 작업 정책을 유지한다. 스크립트 실행을 확장할 때는 transaction/error 정책 전체를 별도 설계한다.
+
+### R-DB-04 — secure storage와 에디션 차이
+
+DBeaver 공식 secure storage 문서는 여러 password provider와 에디션별 제공 범위를 구분한다. [공식 Secure storage](https://dbeaver.com/docs/dbeaver/Security/), [공식 Integrated security](https://dbeaver.com/docs/dbeaver/Integrated-Security/)
+
+적용: 제품이 제공하는 저장 방식과 실제 OS 지원 여부를 명시하고 저장소 실패 시 평문 fallback을 하지 않는다. T-11. 차이: DBeaver의 특정 에디션 암호화 정책을 모든 버전이 공통 사용한다고 일반화하지 않는다. 이 제품은 자체 암호화 알고리즘 대신 OS credential API를 활용한다.
+
+### R-OR-01 — worksheet와 연결, transaction 도구
+
+Oracle SQL Developer의 SQL Worksheet는 연결을 대상으로 SQL을 작성·실행하고 관련 toolbar와 결과를 제공한다. [공식 SQL Developer 21.4 Concepts and Usage, Using the SQL Worksheet](https://docs.oracle.com/en/database/oracle/sql-developer/21.4/rptug/sql-developer-concepts-usage.html)
+
+적용: 02 §2/4/8의 명확한 세션 표시와 commit/rollback 접근성. T-03/T-09/T-17. 차이: Oracle 전용 PL/SQL/SQL*Plus/DBA 기능은 초기 범위가 아니다. UI에 Oracle profile을 노출하더라도 실제 통합 시험 전에는 지원 완료로 표시하지 않는다. 오래된 문서의 keymap을 DataGrip 중심 키맵에 섞지 않는다.
+
+### R-PO-01 — 적은 단계의 연결 진입과 SQL 파일 작업
+
+Postico 2는 간결한 서버 접근, 서버 필터/그룹, 여러 SQL 파일·탭과 자동 저장 중심 작업을 소개한다. [Postico 2 공식 제품 페이지](https://eggerapps.at/postico2/), [공식 문서](https://eggerapps.at/postico2/documentation/)
+
+적용: 02 §2/3의 프로필 검색과 기본/고급 설정 분리, 넓은 결과 영역, 파일 기반 SQL 작업. T-03/T-04/T-17. 차이: 자동 저장은 편의성 참고점이지만 이 제품의 SQL 기록과 복구 초안은 민감성 때문에 기본 off다. 사용자 지정 파일 저장은 명시 동작이다. 클라우드 동기화·서버 그룹·테이블 구조 수정·셀 수정은 별도 후속 범위다. Postico가 Mac 제품이라는 사실로 Windows UI를 자동 검증했다고 판단하지 않는다.
+
+### R-PO-02 — OS 비밀 저장소 사용 관례
+
+Postico의 이전 버전 보안 문서는 사용자가 선택할 때 login keychain에 비밀번호를 저장하는 방식을 설명한다. [Postico 1.5.9 Security](https://eggerapps.at/postico/docs/v1.5.9/security.html)
+
+적용: macOS Keychain opt-in이라는 사용 관례의 참고다. 이 링크는 **Postico 2의 현재 저장 구현을 입증하는 자료가 아니다**. 최신 Postico 2의 내부 저장 포맷을 추정하지 않는다. DB Workbench의 OS store 구현은 T-11에서 직접 검증한다.
+
+## 3. 참고점 → 목표 → 설계 → 시험 대응
+
+| 기능/문제 | 참고점 | 목표 | 설계 | 시험 |
+|---|---|---|---|---|
+| 연결 대상·세션 구분 | R-DG-01, R-OR-01 | G-02 | 02 §2/3/4 | T-03/T-09/T-17 |
+| SQL 실행 범위 | R-DG-01/02 | G-02/G-07 | 02 §4 | T-04 |
+| 다중 탭·파일 | R-DG-02, R-PO-01 | G-07 | 02 §4/10 | T-04/T-12 |
+| 키보드와 action 검색 | R-DG-03 | G-07 | 02 §5 | T-13/T-17 |
+| 배치/행 제한/큰 결과 | R-DB-01 | G-03/G-04 | 02 §6/11 | T-05/T-07 |
+| transaction 종료 의미 | R-DB-02, R-OR-01 | G-02 | 02 §7/8 | T-08/T-09 |
+| timeout/취소 | R-DB-03 | G-04 | 02 §7 | T-08/T-16 |
+| 비밀 저장/수명 | R-DG-04, R-DB-04, R-PO-02 | G-05 | 02 §3/10 | T-06/T-10/T-11 |
+| 단순한 연결 UX | R-PO-01 | G-07 | 02 §2/3 | T-17 |
+| 실제 JDBC/worker | 제품 요구·사용자 결정 | G-01/G-06 | 02 §1/7/12 | T-01/T-02/T-15 |
+| metadata/dialect | 제품 요구 | G-02/G-03 | 02 §9 | T-14/T-19 |
+| 공개 저장소/Gitflow | 사용자 직접 요청 | G-08 | 02 §12/13 | T-18 |
+
+모든 기능에 경쟁 제품 근거를 억지로 붙이지 않는다. 프로세스 IPC, secret classification, 행/바이트 상한, exact type 보존, Gitflow는 이 제품의 요구와 아키텍처에서 도출한 설계다.
+
+## 4. 원문 전체 및 1→2 정합성 검토
+
+81개 원문 bullet은 01 §6에 개별 ID로 보존되어 있다. 다음 검토는 기능군만 읽고 끝낸 것이 아니라 해당 ID 범위의 모든 항목을 대상으로 수행했다. 구현 증거는 아직 없으므로 `계획 반영`은 실행 PASS를 뜻하지 않는다.
+
+| 원문 범위 | 검토 결과 | 반영 위치/시험 | 잔여 확인 |
+|---|---|---|---|
+| §1 제품 방향 | 독립 제품, Rust library, UI 분리 유지 | 01 G-01~08, 02 §1 | 라이브러리 정본 계약과 맞추기 |
+| §2 실행 선행 | 실제 JAR/DB/SELECT 1/정리의 P0 유지 | T-01, 02 ADR-002 | 번들 Java worker 통합 증거 |
+| §3 경계 7개 | UI/Java handle 금지, IDs, 주입 시험, metadata API, 기존 정책/버전 고정 모두 반영 | REQ-3, T-02, 02 §7/9/12 | 실제 공개 API 리뷰 |
+| §4 사용자 흐름 | 등록부터 종료까지 8단계 포함 | T-17, 02 §2~9 | 양 OS UI 실행 |
+| §5.1 연결 9개 | CRUD/JAR/비밀/테스트/상태/격리/대상/미지원/재연결 모두 반영 | REQ-5.1, T-03/06/11, 02 §3/7 | URL secret 분류 실제 시험 |
+| §5.2 편집 8개 | 다중 탭/편집/선택/단일문장/파서/실행상태/한글/닫기 모두 반영 | REQ-5.2, T-04/17, 02 §4/5 | parser의 dialect 지원, IME 수동 검증 |
+| §5.3 결과 11개 | 타입/오류/응답성/batch/limit/copy/read-only/concurrency 반영 | REQ-5.3, T-05/06/07, 02 §6/7/11 | worker heap 포함 boundedness |
+| §5.4 수명 8개 | timeout/취소확인/미지원/정리/해제/재사용/thread/강제종료 반영 | REQ-5.4, T-08/16, 02 §7 | cancel 독립 제어 경로 |
+| §5.5 metadata 5개 | 계층/타입/PK/lazy/quote/미지원 포함 | REQ-5.5, T-14, 02 §9 | driver-specific metadata |
+| §5.6 transaction 6개 | mode/commit/rollback/탭관계/종료/unknown/재실행금지 반영 | REQ-5.6, T-09, 02 §8 | commit 응답 유실 재현 |
+| §5.7 저장 4개 | 일반저장/OS비밀/후속기록/로그 반영 | REQ-5.7, T-10~12, 02 §10 | 실제 OS secret API |
+| §6 GPUI 6개 | IME/focus/가상화/큰셀/백그라운드/양OS 게이트 | REQ-6, T-07/13/15, 02 §11 | GPUI는 검증 전 후보 |
+| §7 품질 7개 | 장애/state/호환표/검증조합/no-external-JVM/license/JAR trust | REQ-7, T-06/15/16/18, 02 §12 | package/runtime/NOTICE |
+| §8 필수 시나리오 10개 | 실제 connection/type/tx/cancel/large/disconnect/leak/isolation/TLS 포함 | REQ-8, T-01/05/08/09/16 | I/E 시험 실행 |
+| §9 제외 | 명시 제외 유지, Postico 기능 자동 확장 안 함 | 01 §1, 02 §1 | 후속 기능은 별도 변경 |
+| §10 결정 | 이름/OS/session/worker/storage 기본 확정, UI/버전/성능은 게이트 | 02 ADR/§11/12 | 메인 contract와 실측 |
+
+## 5. 검토에서 발견해 수정한 사항
+
+| 결함 | 분류 | 수정 | 재검토 |
+|---|---|---|---|
+| 단일 문장 정책인데 parse 실패를 사용자 확인으로 우회 가능 | 기획 불합치 | T-04와 02 §4에서 PostgreSQL parser exactly-one 강제; parse 실패/여러문장 거부 | 목표→상세→참고점 다시 비교 |
+| 자체 Rust runtime 상태와 제품 실행 선택 혼재 | 기획/방향 결정 | 사용자 선택대로 번들 Java worker, 자체 runtime 연구 분리 | G-01/P0/ADR-002/003/T-15 일치 |
+| Gitflow branch prefix 문서 차이 | 기획 정합성 | codex/feature, codex/release, codex/hotfix로 통일 | T-18과 02 §12 일치 |
+| 접근성 추가 기준을 원문 직접 요구처럼 취급할 가능성 | 요구 출처 구분 | ADD-A11Y/PERF/STORE 표기; IME/focus 원문 필수와 추가 항목 분리 | 01 §1/4, 02 §11 반영 |
+| 일반 keymap의 VCS commit을 DB commit으로 오인할 가능성 | 참고 해석 | DB commit/rollback은 버튼/명령에 먼저 연결, VCS 키 자동 차용 안 함 | 02 §5 및 R-DG-03 |
+| 참고 제품의 저장 내부를 추정할 가능성 | 근거 부족 | SQLite/Windows Credential Manager를 독자 설계로 명시 | R-DG-04/R-PO-02 |
+| 셀 inspector가 worker max_cell 한도를 우회할 가능성 | 계약 불합치 | 1 MiB 초과 ValueTooLarge, inspector는 전달된 값만 표시 | T-07/02 §6/11 |
+| 프로필 변경 후 저장 암호가 새 endpoint로 전달될 가능성 | 보안 설계 결함 | profile+connection identity에 secret 바인딩, 대상 변경 시 무효화/재입력 | T-03/T-11, ADR-013 |
+| TLS 검증 강도 기본값 불명확 | 보안 설계 결함 | PostgreSQL verify-full 기본, 완화는 명시 선택 및 표시 | T-16, ADR-014 |
+| 단일 문장 검증에 대한 라이브러리 책임 확대 | 아키텍처 경계 | 메인 동결 계약에 따라 library execute 진입에서 validation 강제, db-core는 같은 공개 helper 사용; 기존 연구 trait와 새 고수준 API 구분 | T-04와 02 §4/7 |
+
+## 6. 구현 지시 전 확인 및 후속 검토
+
+문서 순서 1→2→3은 수행했다. 구현 시작 전 메인 에이전트는 API/IPC 정본의 타입·결과·에러·취소·타임아웃과 이 기획을 대조해야 한다. GPUI 시제품의 최신 dependency/최소 OS 조사는 이 문서에 임의 확정하지 않고 실측 ADR에 기록한다. 단일 문장 parser, 값의 exact encoding, bounded frame/result, concurrent cancel, OS secret backend는 위험도가 높으므로 계약과 시험을 먼저 고정한다.
+
+개발 산출물 검토는 01의 G/T/REQ 전체→02의 동작/상태/데이터/키맵→이 문서의 참고점/출처/정합성 순서로 진행한다. 계획 문제는 1→2→3을 수정하고 4단계 개발 지시를 다시 발행한다. 개발 문제는 요구 ID와 재현 시험을 명시해 수정 지시하고 회귀 검증한다. 환경 차단은 원인과 필요한 실행 환경을 기록하며 미실행을 PASS로 바꾸지 않는다.
+
+현재 기획으로 보장하지 않는 것: JDBC/Oracle 호환성, Windows 실행, macOS IME, 접근성 완성, 성능 수치, runtime bundle 설치, 서명·공증. 이들은 작성된 테스트의 실제 증거로만 완료 판정한다.
+
+## 7. 메인 승인 기록
+
+2026-12-03: 01 전체 G/T/REQ 81항목 → 02 상세동작 → 03 공식근거 순서로 검토했다. 마지막 library SQL guard 소유권 불합치를 수정하고 재대조했다. `jdbc-for-rust/docs/API-CONTRACT.md` 9절의 동결사항과 `UI-CORE-CONTRACT.md`를 개발 경계로 적용한다. GPUI Kit 0.12.0 시제품을 먼저 실제 빌드하며 채택은 입력/그리드/양 OS 검증으로 결정한다. 단계4 개발을 시작하되 단계5 증거는 별도로 남긴다.
