@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,9 +16,11 @@ pub enum Theme {
     Dark,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Preferences {
     pub theme: Theme,
+    pub recovery_enabled: bool,
+    pub recovery_retention_days: u32,
     pub page_rows: u32,
     pub row_limit: u32,
     pub result_bytes: usize,
@@ -28,6 +30,8 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: Theme::System,
+            recovery_enabled: false,
+            recovery_retention_days: 7,
             page_rows: 200,
             row_limit: 10000,
             result_bytes: 64 * 1024 * 1024,
@@ -37,7 +41,8 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub fn validate(&self) -> CoreResult<()> {
-        if !(1..=1000).contains(&self.page_rows)
+        if !(1..=90).contains(&self.recovery_retention_days)
+            || !(1..=1000).contains(&self.page_rows)
             || !(1..=100000).contains(&self.row_limit)
             || self.page_rows > self.row_limit
             || !(1024..=256 * 1024 * 1024).contains(&self.result_bytes)
@@ -45,7 +50,7 @@ impl Preferences {
             || !(10.0..=32.0).contains(&self.editor_font_size)
         {
             return Err(CoreError::Validation(
-                "Invalid result limits or font size".into(),
+                "Invalid recovery retention, result limits or font size".into(),
             ));
         }
         Ok(())
@@ -57,7 +62,36 @@ fn storage(_: impl std::fmt::Display) -> CoreError {
             .into(),
     )
 }
-/// SQLite contains only validated profiles/preferences, never SQL, results or secrets.
+/// Recovery stores SQL only after the user enables it.
+#[derive(Clone)]
+pub struct Draft {
+    pub tab_id: String,
+    pub title: String,
+    pub sql: String,
+    pub profile_id: Option<String>,
+    pub updated_at_unix: u64,
+}
+const DRAFT_SCHEMA: &str = "CREATE TABLE drafts(tab_id TEXT PRIMARY KEY,title TEXT NOT NULL,sql TEXT NOT NULL,profile_id TEXT,updated_at INTEGER NOT NULL); PRAGMA user_version=2;";
+fn now_unix() -> CoreResult<i64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(storage)
+        .and_then(|d| i64::try_from(d.as_secs()).map_err(storage))
+}
+fn prune(connection: &Connection, prefs: &Preferences) -> CoreResult<()> {
+    if prefs.recovery_enabled {
+        let cutoff = now_unix()?.saturating_sub(i64::from(prefs.recovery_retention_days) * 86400);
+        connection
+            .execute("DELETE FROM drafts WHERE updated_at<?1", [cutoff])
+            .map_err(storage)?;
+    } else {
+        connection
+            .execute("DELETE FROM drafts", [])
+            .map_err(storage)?;
+    }
+    Ok(())
+}
+
 pub struct Store {
     connection: Connection,
     path: PathBuf,
@@ -82,15 +116,14 @@ impl Store {
                 "Refusing a symbolic-link state database".into(),
             ));
         }
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            if !parent.exists() {
-                fs::create_dir_all(parent).map_err(storage)?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
-                        .map_err(storage)?;
-                }
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+            && !parent.exists()
+        {
+            fs::create_dir_all(parent).map_err(storage)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).map_err(storage)?;
             }
         }
         if !path.exists() {
@@ -110,7 +143,7 @@ impl Store {
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(storage)?;
-        if version > 1 {
+        if version > 2 {
             return Err(CoreError::Storage(
                 "State database belongs to a newer version; it was not modified".into(),
             ));
@@ -124,15 +157,47 @@ impl Store {
             }
             let tx = connection.transaction().map_err(storage)?;
             tx.execute_batch("CREATE TABLE profiles(id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE preferences(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL); CREATE TABLE secret_deletions(credential_key TEXT PRIMARY KEY); CREATE TABLE keybindings(action TEXT PRIMARY KEY, chord TEXT NOT NULL); PRAGMA user_version=1;").map_err(storage)?;
+            tx.execute_batch(DRAFT_SCHEMA).map_err(storage)?;
+            tx.commit().map_err(storage)?;
+        } else if version == 1 {
+            // Capture a consistent snapshot, including committed WAL pages.
+            let backup_path = path.with_added_extension(format!("v1-{}.bak", uuid::Uuid::new_v4()));
+            let mut options = fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options.open(&backup_path).map_err(storage)?;
+            connection
+                .backup(rusqlite::MAIN_DB, &backup_path, None)
+                .map_err(storage)?;
+            let tx = connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let current: i64 = tx
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .map_err(storage)?;
+            if current == 1 {
+                tx.execute_batch(DRAFT_SCHEMA).map_err(storage)?;
+            } else if current != 2 {
+                return Err(storage("schema changed during migration"));
+            }
             tx.commit().map_err(storage)?;
         }
+        connection
+            .pragma_update(None, "secure_delete", true)
+            .map_err(storage)?;
         connection
             .pragma_update(None, "journal_mode", "WAL")
             .map_err(storage)?;
         connection
             .pragma_update(None, "foreign_keys", true)
             .map_err(storage)?;
-        Ok(Self { connection, path })
+        let store = Self { connection, path };
+        store.purge_drafts()?;
+        Ok(store)
     }
     pub fn path(&self) -> &Path {
         &self.path
@@ -151,7 +216,7 @@ impl Store {
             profile.validate()?;
             profiles.push(profile);
         }
-        profiles.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        profiles.sort_by_key(|a| a.name.to_lowercase());
         Ok(profiles)
     }
     pub fn save_profile(&mut self, profile: &Profile) -> CoreResult<()> {
@@ -234,23 +299,84 @@ impl Store {
         Ok(self.pending_secret_deletions()?.len())
     }
     pub fn preferences(&self) -> CoreResult<Preferences> {
-        let text: Option<String> = self
-            .connection
-            .query_row("SELECT body FROM preferences WHERE id=1", [], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(storage)?;
-        let prefs: Preferences = match text {
-            Some(text) => serde_json::from_str(&text).map_err(storage)?,
-            None => Preferences::default(),
-        };
-        prefs.validate()?;
-        Ok(prefs)
+        read_preferences(&self.connection)
     }
     pub fn save_preferences(&self, prefs: &Preferences) -> CoreResult<()> {
         prefs.validate()?;
-        self.connection.execute("INSERT INTO preferences VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET body=excluded.body",[serde_json::to_string(prefs).map_err(storage)?]).map_err(storage)?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )
+        .map_err(storage)?;
+        tx.execute(
+            "INSERT INTO preferences VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+            [serde_json::to_string(prefs).map_err(storage)?],
+        )
+        .map_err(storage)?;
+        prune(&tx, prefs)?;
+        tx.commit().map_err(storage)
+    }
+    pub fn purge_drafts(&self) -> CoreResult<()> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )
+        .map_err(storage)?;
+        prune(&tx, &read_preferences(&tx)?)?;
+        tx.commit().map_err(storage)
+    }
+    pub fn drafts(&self) -> CoreResult<Vec<Draft>> {
+        self.purge_drafts()?;
+        let mut q=self.connection.prepare("SELECT tab_id,title,sql,profile_id,updated_at FROM drafts ORDER BY updated_at DESC,tab_id").map_err(storage)?;
+        q.query_map([], |r| {
+            Ok(Draft {
+                tab_id: r.get(0)?,
+                title: r.get(1)?,
+                sql: r.get(2)?,
+                profile_id: r.get(3)?,
+                updated_at_unix: r.get::<_, i64>(4)?.max(0) as u64,
+            })
+        })
+        .map_err(storage)?
+        .collect::<Result<_, _>>()
+        .map_err(storage)
+    }
+    pub fn save_draft(&self, draft: &Draft) -> CoreResult<()> {
+        if draft.tab_id.is_empty()
+            || draft.tab_id.len() > 128
+            || draft.title.len() > 512
+            || draft.sql.len() > 4 * 1024 * 1024
+            || draft.profile_id.as_ref().is_some_and(|id| id.len() > 128)
+        {
+            return Err(CoreError::Validation(
+                "Draft exceeds its storage limit".into(),
+            ));
+        }
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )
+        .map_err(storage)?;
+        let prefs = read_preferences(&tx)?;
+        if !prefs.recovery_enabled {
+            return Err(CoreError::Validation(
+                "SQL draft recovery is turned off".into(),
+            ));
+        }
+        prune(&tx, &prefs)?;
+        let (bytes,count):(i64,i64)=tx.query_row("SELECT COALESCE(SUM(length(CAST(sql AS BLOB))),0),count(*) FROM drafts WHERE tab_id != ?1",[&draft.tab_id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(storage)?;
+        if count >= 128 || bytes + draft.sql.len() as i64 > 32 * 1024 * 1024 {
+            return Err(CoreError::Validation(
+                "Draft storage is full. Save an editor to a file or remove an older draft.".into(),
+            ));
+        }
+        tx.execute("INSERT INTO drafts VALUES(?1,?2,?3,?4,?5) ON CONFLICT(tab_id) DO UPDATE SET title=excluded.title,sql=excluded.sql,profile_id=excluded.profile_id,updated_at=excluded.updated_at",params![draft.tab_id,draft.title,draft.sql,draft.profile_id,now_unix()?]).map_err(storage)?;
+        tx.commit().map_err(storage)
+    }
+    pub fn delete_draft(&self, tab_id: &str) -> CoreResult<()> {
+        self.connection
+            .execute("DELETE FROM drafts WHERE tab_id=?1", [tab_id])
+            .map_err(storage)?;
         Ok(())
     }
     pub fn keybindings(&self) -> CoreResult<std::collections::BTreeMap<String, String>> {
@@ -292,4 +418,17 @@ impl Store {
         }
         tx.commit().map_err(storage)
     }
+}
+
+fn read_preferences(connection: &Connection) -> CoreResult<Preferences> {
+    let text: Option<String> = connection
+        .query_row("SELECT body FROM preferences WHERE id=1", [], |r| r.get(0))
+        .optional()
+        .map_err(storage)?;
+    let prefs: Preferences = match text {
+        Some(json) => serde_json::from_str(&json).map_err(storage)?,
+        None => Preferences::default(),
+    };
+    prefs.validate()?;
+    Ok(prefs)
 }
