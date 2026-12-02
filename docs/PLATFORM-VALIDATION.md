@@ -46,3 +46,5 @@ Cargo's immutable git revision must match this workflow input before running the
 client release gate. This is library/runtime evidence, not proof of GUI, IME,
 credential-store or client packaging completion. Windows Unicode runtime installs
 remain explicitly unsupported; the fresh ASCII/space installation passes.
+
+The dedicated `codex/feature/hosted-stability` branch invokes the sustained worksheet workflow through the registered native CI entry point. Its two optimized four-hour jobs replace the ordinary package jobs for that branch. The same workload can be dispatched manually. The result records elapsed time, input checks, query pages, process memory and recovery in a fresh process.
