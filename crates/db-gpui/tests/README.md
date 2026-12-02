@@ -1,12 +1,16 @@
 # Native workflow integration tests
 
 This separate executable creates the real Workbench view in a visible native GPUI
-window with the normal native frame loop and uses a real Java/JDBC worker with a trusted SQLite driver. Production
+window and uses a real Java/JDBC worker with a trusted SQLite driver. Production
 has no test-mode switch or fixture injection. Text is entered through GPUI's public
 `ElementInputHandler`; actions use normal window dispatch. Buttons without an
 application action invoke the same production controller used by their callback.
 This verifies native event/state/render integration, not physical mouse targeting,
 native OS IME candidate selection, screen-reader behavior, or pixel contrast.
+Before dispatch, the harness explicitly prepares a frame with `draw(...).clear(...)`.
+A directly launched test process may not receive a native redraw before the action;
+without this boundary the recovered editor had no dispatch node. Polling does not
+force draws. Foreground display-link behavior remains a separate manual check.
 
 Set these absolute file paths in the invoking environment:
 
@@ -25,7 +29,10 @@ The parent runner creates a fresh temporary workspace and passes
 workspace. Phases exercise registration, connection, typed query results, metadata,
 manual transaction rollback on disconnect, SQL-save conflict protection, dirty close,
 abrupt process exit with a persisted draft, fresh-process SQL-only recovery, and
-finally dark preference persistence/restoration. A phase must exit successfully and
+finally dark preference persistence/restoration. It also checks progressive Korean
+preedit, UTF-16 emoji ranges, Undo/Redo/Find, selected-statement execution, failed
+transaction action policy, basic/advanced connection round-trips and a checkpoint
+during continuous input without a one-second idle period. A phase must exit successfully and
 write its success marker; GUI quit behavior cannot turn a failed assertion into PASS.
 Failed workspaces are retained for investigation. All SQL/data are synthetic fixtures.
 

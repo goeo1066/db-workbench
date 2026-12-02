@@ -158,3 +158,40 @@ the UI thread. Oracle profiles expose an optional local PEM path, and Windows re
 builds select the GUI subsystem; `--version`/`--help` return before UI/store startup.
 Korean preedit/UTF-16/Undo/Redo/Find protocol checks have been added to the opt-in
 native suite and still require a successful full run.
+
+### Native acceptance result — iteration 4
+
+**PASS on macOS ARM64** using the real GPUI Workbench, db-core actor, bundled-Java
+worker and trusted SQLite JDBC fixture. All three separately launched processes
+exited successfully with explicit completion markers. Expanded coverage passed:
+
+- Basic/advanced PostgreSQL endpoint round-trip (Unicode/reserved characters),
+  rejection of lossy URL conversion, Oracle TCPS/local-PEM form values.
+- Profile registration/JAR hashing, Connect action, typed Unicode/NULL grid,
+  lazy table and column metadata, selected-statement execution.
+- Korean `ㅎ → 하 → 한 → 한글` marked-text replacement, unmark, UTF-16 emoji
+  range, Undo/Redo and Find through the public editor input/action APIs.
+- Manual transaction failure blocks Execute/Commit while preserving Rollback/Close;
+  rollback-close and reconnect leave the inserted fixture row uncommitted.
+- Repeated save/close while a save is pending, preservation of newer dirty edits,
+  and external-file conflict dialog without overwriting either version.
+- Continuous input every 200 ms for 6.5 seconds checkpoints before a one-second
+  idle period. Final exact Unicode SQL survives abrupt process exit, recovers in
+  a new process without opening a DB connection, and remains dirty.
+- Atomic settings save preserves unassigned shortcuts. Dark mode applies and
+  persists; a third process restores both dark preference and recovered SQL.
+
+The recovered-editor dispatch failure was resolved **in the test driver** by one
+`window.draw(cx).clear(cx)` frame boundary before each input action. Before that
+boundary its input bounds were zero; the initial empty editor still had the previous
+frame. No fallback to root focus or direct controller invocation replaced the
+failed Settings/Theme actions. Polling does not force rendering. This verifies the
+native view/action/model contract under explicit frame preparation; it does not
+certify autonomous foreground display-link repaint, physical mouse targeting,
+OS IME candidate handling, accessibility, pixel contrast or Windows native GUI.
+These remain open acceptance checks, as do precise typing latency and memory limits.
+
+`cargo clippy -p db-gpui --all-targets --features ui-integration-tests -- -D warnings`
+passed after moving the included native helper under `tests/support` so Cargo does
+not mistake it for a standalone test crate. This result is scoped to the integration
+revision and must be rerun after later changes.

@@ -236,8 +236,7 @@ impl Workbench {
             .col_movable(false)
         });
         let subscription = cx.subscribe(&editor, move |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                if let Some(tab) = this.tab_mut(id) {
+            if matches!(event, InputEvent::Change) && let Some(tab) = this.tab_mut(id) {
                     let repaint_status = !tab.dirty
                         || tab.persisted_revision == tab.recovery_revision
                         || tab.recovery_failed;
@@ -252,7 +251,6 @@ impl Workbench {
                     if repaint_status {
                         cx.notify();
                     }
-                }
             }
         });
         let profile = self.selected_profile();
@@ -1607,7 +1605,7 @@ impl Workbench {
                             tab.path = Some(path.clone()); tab.file_version = Some(version);
                             tab.title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                         }
-                        if unchanged && let Some(tab) = this.tabs.iter().find(|tab| tab.id == id) { if !tab.draft_id.is_empty() { this.draft_deletions.push(tab.draft_id.clone()); } }
+                        if unchanged && let Some(tab) = this.tabs.iter().find(|tab| tab.id == id) && !tab.draft_id.is_empty() { this.draft_deletions.push(tab.draft_id.clone()); }
                         this.message(if unchanged { "SQL saved" } else { "SQL snapshot saved; newer edits remain unsaved" }, false, cx);
                         if close_after && unchanged { this.close_tab_after_edits(id, window, cx); }
                         else if close_after { this.quitting = false; }
