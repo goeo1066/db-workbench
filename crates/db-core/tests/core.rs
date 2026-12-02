@@ -504,6 +504,7 @@ fn migration_backs_up_a_readable_v1_snapshot_and_preserves_preferences() {
     let store = Store::open(&path).unwrap();
     let prefs = store.preferences().unwrap();
     assert_eq!(prefs.theme, Theme::Dark);
+    assert_eq!(prefs.max_active_sessions, 4);
     assert!(!prefs.recovery_enabled);
     let backup = dir
         .path()
@@ -557,6 +558,11 @@ fn database_profiles_validate_the_driver_endpoint_and_its_properties() {
             SqlDialect::Oracle,
         ),
         (
+            "jdbc:cassandra://localhost:9042/workbench?localdatacenter=datacenter1",
+            "com.ing.data.cassandra.jdbc.CassandraDriver",
+            SqlDialect::Generic,
+        ),
+        (
             "jdbc:neo4j://localhost:7687",
             "org.neo4j.jdbc.Neo4jDriver",
             SqlDialect::Generic,
@@ -576,6 +582,10 @@ fn database_profiles_validate_the_driver_endpoint_and_its_properties() {
         "jdbc:oracle:thin:user/pass@host:1521/test",
         "jdbc:sqlite:relative.sqlite3",
         "jdbc:neo4j://user:password@localhost/db",
+        "jdbc:neo4j://localhost/db?localdatacenter=example",
+        "jdbc:cassandra://localhost/db?localdatacenter=",
+        "jdbc:cassandra://localhost/db?localdatacenter=dc1&localdatacenter=dc2",
+        "jdbc:cassandra://localhost/db?username=login&password=secret",
         "jdbc:other://localhost/db;password=p",
     ] {
         let mut p = profile();
@@ -812,4 +822,20 @@ fn process_exit_releases_recovery_ownership_and_restores_the_last_checkpoint() {
     let (_restarted, after) = store.claim_recovery().unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].sql, "SELECT '복구'");
+}
+
+#[test]
+fn active_session_limit_is_persisted_and_old_settings_apply_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("state.sqlite")).unwrap();
+    let mut prefs = store.preferences().unwrap();
+    assert_eq!(prefs.max_active_sessions, 4);
+    prefs.max_active_sessions = 1;
+    store.save_preferences(&prefs).unwrap();
+    assert_eq!(store.preferences().unwrap().max_active_sessions, 1);
+    for invalid in [0, 33] {
+        prefs.max_active_sessions = invalid;
+        assert!(store.save_preferences(&prefs).is_err());
+        assert_eq!(store.preferences().unwrap().max_active_sessions, 1);
+    }
 }
