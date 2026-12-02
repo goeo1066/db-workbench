@@ -574,3 +574,59 @@ fn database_profiles_validate_the_driver_endpoint_and_its_properties() {
     );
     assert!(preview_sql(SqlDialect::Generic, None, "unknown", 10).is_err());
 }
+
+#[test]
+fn returning_to_a_retired_identity_never_reads_or_deletes_the_replacement_password() {
+    #[derive(Default)]
+    struct Fake(Mutex<BTreeMap<String, String>>);
+    impl SecretStore for Fake {
+        fn get(&self, key: &str) -> CoreResult<Option<Credentials>> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .get(key)
+                .cloned()
+                .map(Credentials::new))
+        }
+        fn set(&self, key: &str, pw: &Credentials) -> CoreResult<()> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(key.into(), pw.expose().into());
+            Ok(())
+        }
+        fn delete(&self, key: &str) -> CoreResult<()> {
+            self.0.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("profile.db")).unwrap();
+    let mut cache = CredentialCache::default();
+    let fake = Fake::default();
+    let mut p = profile();
+    p.secret_policy = SecretPolicy::OsStore;
+    store.save_profile(&p).unwrap();
+    store
+        .remember_password(&p, Credentials::new("old"), &mut cache, &fake)
+        .unwrap();
+    let mut other = p.clone();
+    other.username = "other".into();
+    store.save_profile(&other).unwrap();
+    assert!(store.saved_password(&p, &cache, &fake).unwrap().is_none());
+    store.save_profile(&p).unwrap();
+    assert!(store.saved_password(&p, &cache, &fake).unwrap().is_none());
+    store
+        .remember_password(&p, Credentials::new("new"), &mut cache, &fake)
+        .unwrap();
+    assert_eq!(store.cleanup_secrets(&fake).unwrap(), 0);
+    assert_eq!(
+        store
+            .saved_password(&p, &cache, &fake)
+            .unwrap()
+            .unwrap()
+            .expose(),
+        "new"
+    );
+}

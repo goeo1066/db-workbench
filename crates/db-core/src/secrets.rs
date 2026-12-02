@@ -112,6 +112,18 @@ impl CredentialCache {
             SecretPolicy::OsStore => native.get(&profile.credential_key()),
         }
     }
+    pub fn retain_profile(&mut self, profile: &Profile) {
+        let prefix = format!("{}:", profile.id);
+        let current = profile.credential_key();
+        self.values.retain(|key, _| {
+            !key.starts_with(&prefix)
+                || (profile.secret_policy == SecretPolicy::UntilExit && key == &current)
+        });
+    }
+    pub fn forget_profile(&mut self, id: &str) {
+        let prefix = format!("{id}:");
+        self.values.retain(|key, _| !key.starts_with(&prefix));
+    }
     pub fn forget(&mut self, key: &str) {
         self.values.remove(key);
     }
