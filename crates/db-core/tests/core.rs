@@ -630,3 +630,40 @@ fn returning_to_a_retired_identity_never_reads_or_deletes_the_replacement_passwo
         "new"
     );
 }
+
+#[test]
+fn settings_allow_disabled_actions_and_rollback_draft_deletion_on_invalid_shortcuts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("settings.db")).unwrap();
+    let prefs = Preferences {
+        recovery_enabled: true,
+        ..Default::default()
+    };
+    let keys = BTreeMap::from([
+        ("run".into(), String::new()),
+        ("stop".into(), String::new()),
+    ]);
+    store.save_settings(&prefs, &keys).unwrap();
+    assert_eq!(store.keybindings().unwrap(), keys);
+    store
+        .save_draft(&Draft {
+            tab_id: "t".into(),
+            title: "t".into(),
+            sql: "SELECT 1".into(),
+            profile_id: None,
+            updated_at_unix: 0,
+        })
+        .unwrap();
+    let conflicts = BTreeMap::from([
+        ("run".into(), "ctrl-j".into()),
+        ("stop".into(), "ctrl-j".into()),
+    ]);
+    assert!(
+        store
+            .save_settings(&Preferences::default(), &conflicts)
+            .is_err()
+    );
+    assert!(store.preferences().unwrap().recovery_enabled);
+    assert_eq!(store.drafts().unwrap().len(), 1);
+    assert_eq!(store.keybindings().unwrap(), keys);
+}
