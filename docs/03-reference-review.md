@@ -172,7 +172,7 @@ T-12의 동시 실행 시험과 ADR-019를 검토했다. 프로필은 여러 프
 
 T-22는 DataGrip에서 참고한 워크시트 실행 범위와 결과 영역을 편집 상태에서 함께 사용한다. 지연 수치는 같은 기기나 입력 경로에서 직접 측정한 값만 보고한다. 타 제품의 성능에 대한 비교 수치는 사용하지 않는다.
 
-T-22의 연속 한글/emoji 입력 시험에서 자동 줄바꿈의 CoreText 폭 재측정이 macOS UI 스레드를 수분 동안 점유했다. DataGrip의 소프트 랩은 선택 가능한 표시 모드다. 알파의 SQL 워크시트와 셀 검사기는 가로 스크롤을 기본으로 정하고 같은 DB·입력·복구 조건으로 다시 검증한다. [DataGrip의 코드 편집기 표시 설정](https://www.jetbrains.com/help/datagrip/settings-editor-general.html)
+T-22의 연속 한글/emoji 입력 시험에서 수분간 진행이 멈췄다. 첫 정체 시점에 채집한 UI 스택은 자동 줄바꿈의 CoreText 폭 측정에 있었고, 줄바꿈을 끈 별도 실행에서는 가려진 창의 이벤트 루프가 대기 상태였다. 두 경우를 분리해 검증한다. DataGrip의 소프트 랩은 선택 가능한 표시 모드다. 알파의 SQL 워크시트와 셀 검사기는 가로 스크롤을 기본으로 정하고 같은 DB·입력·복구 조건으로 다시 검증한다. [DataGrip의 코드 편집기 표시 설정](https://www.jetbrains.com/help/datagrip/settings-editor-general.html)
 
 DataGrip의 별도 SQL 파일을 편집하고 저장하는 흐름을 유지한다. 디스크에서 미리 발생한 변경은 충돌로 표시한다. Windows의 기존 파일 교체에는 원래 DACL을 보존하는 플랫폼 API를 사용한다. [DataGrip 파일 관리](https://www.jetbrains.com/help/datagrip/working-with-source-code.html) · [Windows 파일 교체 규약](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)
 
