@@ -10,6 +10,7 @@ import plistlib
 import shutil
 import subprocess
 import struct
+import tomllib
 from third_party import collect
 import sys
 
@@ -38,7 +39,15 @@ def validate_binary(binary, target):
             raise RuntimeError('Unsupported executable target')
 
 
-def package(binary, runtime_bundle, output, version='0.1.0-alpha.1'):
+def workspace_version():
+    with (ROOT / 'Cargo.toml').open('rb') as manifest:
+        return tomllib.load(manifest)['workspace']['package']['version']
+
+
+def package(binary, runtime_bundle, output, version=None):
+    version = version or workspace_version()
+    if version != workspace_version():
+        raise ValueError('Requested package version differs from Cargo workspace version')
     binary, runtime_bundle, output = (Path(x).resolve() for x in (binary, runtime_bundle, output))
     if output.exists(): raise RuntimeError('Output directory already exists; refusing to overwrite')
     if not binary.is_file(): raise RuntimeError('Build the native db-workbench binary first')
@@ -83,6 +92,6 @@ if __name__ == '__main__':
     p.add_argument('--binary', type=Path, required=True)
     p.add_argument('--runtime-bundle', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--version', default='0.1.0-alpha.1')
+    p.add_argument('--version', help='Assert the version declared in Cargo.toml')
     a=p.parse_args()
     print(package(a.binary,a.runtime_bundle,a.output,a.version))

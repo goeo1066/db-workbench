@@ -25,8 +25,8 @@ def verify(app, library_repo, environment=None):
     validate_binary(executable, manifest['target'])
     with tempfile.TemporaryDirectory(prefix='workbench-launch-') as empty_dir:
         output = subprocess.check_output([executable, '--version'], cwd=empty_dir, text=True, timeout=20)
-    if not output.strip().startswith('DB Workbench '):
-        raise RuntimeError('Packaged executable did not report its version')
+    if output.strip() != f"DB Workbench {manifest['version']}":
+        raise RuntimeError('Packaged executable version differs from the application manifest')
     inventory = json.loads((resources / 'licenses' / 'rust-components' / 'index.json').read_text())
     if not inventory['dependencies']:
         raise RuntimeError('Missing native dependency attribution')

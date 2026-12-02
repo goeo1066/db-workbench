@@ -85,7 +85,7 @@ def build():
     if process.returncode or not executable:
         write('result.json', {'status': 'FAIL', 'stage': 'build', 'returncode': process.returncode, 'classification': 'Build failure; inspect compiler logs, not a GUI success.'})
         raise SystemExit(process.returncode or 1)
-    environment = json.loads(STATE.read_text())
+    environment = json.loads(STATE.read_text()) if STATE.exists() else {}
     environment['executable'] = executable
     write('environment.json', environment)
 
@@ -93,7 +93,7 @@ def build():
 def run():
     config = json.loads(STATE.read_text())
     executable = config.pop('executable')
-    environment = os.environ.copy()
+    environment = {name: value for name, value in os.environ.items() if not name.startswith('JDBC_TEST_')}
     environment.update(config)
     # No inherited profile/credential/runtime overrides from another workspace.
     environment.pop('DB_WORKBENCH_STATE_DIR', None)

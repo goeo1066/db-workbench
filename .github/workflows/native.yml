@@ -10,6 +10,9 @@ concurrency:
   group: workbench-native-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
   # The library checkout supplies the worker and packaging scripts.
   JDBC_SOURCE_REF: 3d1392a7cb98e174ba91c42267fedce4bdc77b9e
 jobs:
@@ -52,6 +55,10 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Compile the app and native worksheet fixture before starting PostgreSQL
+        run: |
+          cargo build --locked --release -p db-gpui
+          python crates/db-gpui/tests/support/ci_native.py build
       - name: Run native integration and package extracted application
         run: python ../jdbc-for-rust/scripts/ci_native.py --extra-command python scripts/verify_native.py --library-repo ../jdbc-for-rust
       - name: Upload layered verification evidence
@@ -62,6 +69,10 @@ jobs:
           path: |
             db-workbench/target/platform-evidence
             jdbc-for-rust/target/platform-evidence
+            db-workbench/target/gui-evidence/result.json
+            db-workbench/target/gui-evidence/native.log
+            db-workbench/target/gui-evidence/fixture-workspace/**/*.png
+            db-workbench/target/gui-evidence/fixture-workspace/**/*capture*.json
           if-no-files-found: warn
       - name: Upload unsigned developer application
         uses: actions/upload-artifact@v4
