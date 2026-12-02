@@ -312,7 +312,8 @@ impl ConnectionWorker {
             closed_bg.store(true, Ordering::Release);
             busy_bg.store(false, Ordering::Release);
         });
-        let worker = Self {
+
+        Self {
             epoch,
             commands,
             events,
@@ -325,8 +326,7 @@ impl ConnectionWorker {
             control,
             next_job: AtomicU64::new(1),
             shutdown_grace: grace,
-        };
-        worker
+        }
     }
     pub fn epoch(&self) -> u64 {
         self.epoch
@@ -412,13 +412,13 @@ impl ConnectionWorker {
                     *state = snapshot;
                 }
             }
-            pending.store(false, Ordering::Release);
             let _ = sender.send(WorkerEvent {
                 epoch,
                 job_id: 0,
                 state: snapshot,
                 kind: result.unwrap_or_else(|error| EventKind::Failed(CoreError::Jdbc(error))),
             });
+            pending.store(false, Ordering::Release);
         });
         Ok(())
     }
@@ -442,10 +442,10 @@ impl Drop for ConnectionWorker {
         );
         thread::spawn(move || {
             thread::sleep(grace);
-            if !closed.load(Ordering::Acquire) {
-                if let Some(control) = control.lock().ok().and_then(|value| value.clone()) {
-                    let _ = control.force_close();
-                }
+            if !closed.load(Ordering::Acquire)
+                && let Some(control) = control.lock().ok().and_then(|value| value.clone())
+            {
+                let _ = control.force_close();
             }
         });
     }

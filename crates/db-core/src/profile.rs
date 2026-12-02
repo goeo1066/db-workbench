@@ -203,10 +203,10 @@ impl Profile {
         Ok(())
     }
     pub fn ssl_mode(&self) -> String {
-        if let Ok(url) = url::Url::parse(self.jdbc_url.trim_start_matches("jdbc:")) {
-            if let Some((_, value)) = url.query_pairs().find(|(key, _)| key == "sslmode") {
-                return value.into_owned();
-            }
+        if let Ok(url) = url::Url::parse(self.jdbc_url.trim_start_matches("jdbc:"))
+            && let Some((_, value)) = url.query_pairs().find(|(key, _)| key == "sslmode")
+        {
+            return value.into_owned();
         }
         self.public_properties
             .get("sslmode")
