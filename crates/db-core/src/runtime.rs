@@ -48,6 +48,12 @@ impl RuntimePaths {
         {
             return Err(CoreError::Validation("Bundled Java runtime or JDBC worker is missing. Reinstall the package, or set both explicit development paths.".into()));
         }
+        #[cfg(windows)]
+        if !java_path.as_os_str().as_encoded_bytes().is_ascii() {
+            return Err(CoreError::Validation(
+                r"Java 17 requires an ASCII installation path on Windows. Move the app folder to a path such as C:\Apps\DBWorkbench. Profile, database and driver files can stay where they are.".into(),
+            ));
+        }
         Ok(Self {
             java_path,
             worker_jar,

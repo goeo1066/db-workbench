@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 env:
   # The library checkout supplies the worker and packaging scripts.
-  JDBC_SOURCE_REF: 42ed0589296a0d0cd40596fb1b073b26a2f34a39
+  JDBC_SOURCE_REF: 3d1392a7cb98e174ba91c42267fedce4bdc77b9e
 jobs:
   native:
     strategy:

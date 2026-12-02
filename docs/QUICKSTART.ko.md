@@ -2,6 +2,10 @@
 
 배포 패키지는 JDBC를 실행할 Java 런타임을 포함한다. 접속할 DB에서 배포하는 JDBC JAR을 별도로 준비한다. JDBC JAR은 사용자의 계정 권한으로 실행되므로 신뢰하는 배포처의 파일을 선택한다.
 
+## 압축을 풀 위치
+
+macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64 개발자 미리보기는 `C:\Apps\DBWorkbench`처럼 영문으로 된 전체 경로에 압축을 푼다. 번들 Java 17의 실행기가 설치 경로의 한글을 읽는 단계에서 실패하기 때문이다. 한글 Windows 사용자 이름, DB 파일, 드라이버 JAR 및 워크시트 파일은 그대로 사용할 수 있다.
+
 ## SQLite로 시작하기
 
 1. Connections 옆의 **+**를 누르고 SQLite를 선택한다.

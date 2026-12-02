@@ -104,6 +104,7 @@ pub struct Workbench {
     recovery_session: Option<core::RecoverySession>,
     draft_deletions: Vec<String>,
     test_worker: Option<ConnectionWorker>,
+    test_preparing: bool,
     test_connected: bool,
     quitting: bool,
     allow_window_close: bool,
@@ -146,6 +147,7 @@ impl Workbench {
             recovery_session: None,
             draft_deletions: vec![],
             test_worker: None,
+            test_preparing: false,
             test_connected: false,
             quitting: false,
             allow_window_close: false,
@@ -266,7 +268,11 @@ impl Workbench {
             state: jdbc::SessionState::default(),
             capabilities: jdbc::Capabilities::default(),
             dirty: false,
-            draft_id: self.recovery_session.as_ref().map(|session| session.new_tab_id()).unwrap_or_default(),
+            draft_id: self
+                .recovery_session
+                .as_ref()
+                .map(|session| session.new_tab_id())
+                .unwrap_or_default(),
             edited_at: None,
             checkpoint_pending_since: None,
             recovery_revision: 0,
@@ -316,12 +322,13 @@ impl Workbench {
                 let preferences = store.preferences()?;
                 let keybindings = store.keybindings()?;
                 let recovery = store.claim_recovery();
-                Ok::<_, core::CoreError>((profiles, preferences, keybindings, remaining, recovery))
+                let installation_error = RuntimePaths::discover().err();
+                Ok::<_, core::CoreError>((profiles, preferences, keybindings, remaining, recovery, installation_error))
             }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.storage_busy = false;
                 match loaded {
-                    Ok((profiles, preferences, keybindings, remaining, recovery)) => {
+                    Ok((profiles, preferences, keybindings, remaining, recovery, installation_error)) => {
                         this.selected_profile = profiles.first().map(|profile| profile.id.clone());
                         this.profiles = profiles;
                         this.preferences = preferences;
@@ -357,6 +364,8 @@ impl Workbench {
                         });
                         if let Some(error) = recovery_error {
                             this.message(format!("Recovery ownership unavailable: {error}. Save SQL files explicitly; restart to retry."), true, cx);
+                        } else if let Some(error) = installation_error {
+                            this.message(error.to_string(), true, cx);
                         } else {
                             this.message(if remaining > 0 { "Some OS credentials could not be deleted. Open settings to retry cleanup." } else { "Ready · SQL history is off · Results stay in memory" }, remaining > 0, cx);
                         }
@@ -576,7 +585,25 @@ impl Workbench {
         test: bool,
         cx: &mut Context<Self>,
     ) {
-        if !test && let Some(tab) = self.tab_mut(tab_id) {
+        if test && (self.test_preparing || self.test_worker.is_some()) {
+            return;
+        }
+        let occupied = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.busy || tab.worker.is_some())
+            .count()
+            + usize::from(self.test_preparing || self.test_worker.is_some());
+        if occupied >= self.preferences.max_active_sessions {
+            self.message(format!("All {} JDBC sessions are in use. Disconnect a worksheet or increase the session limit in Settings.", self.preferences.max_active_sessions), true, cx);
+            return;
+        }
+        if test {
+            self.test_preparing = true;
+        } else {
+            let Some(tab) = self.tab_mut(tab_id) else {
+                return;
+            };
             if tab.worker.is_some() || tab.busy {
                 return;
             }
@@ -617,6 +644,7 @@ impl Workbench {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if test { this.test_preparing = false; }
                 match prepared {
                     Ok((runtime, profile, credentials, warning)) => {
                         if let Some(warning) = warning { this.message(warning, true, cx); }
@@ -650,7 +678,7 @@ impl Workbench {
     }
 
     fn test_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.test_worker.is_some() || self.storage_busy {
+        if self.test_preparing || self.test_worker.is_some() || self.storage_busy {
             return;
         }
         let Some(form) = &self.form else {
@@ -1697,7 +1725,9 @@ impl Workbench {
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
             return;
         };
-        if !tab.draft_id.is_empty() { self.draft_deletions.push(tab.draft_id.clone()); }
+        if !tab.draft_id.is_empty() {
+            self.draft_deletions.push(tab.draft_id.clone());
+        }
         if tab.worker.is_none() && !tab.busy {
             self.tabs.retain(|tab| tab.id != id);
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
@@ -1812,6 +1842,13 @@ impl Workbench {
     }
 
     fn toggle_auto_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .active_tab()
+            .is_some_and(|tab| tab.capabilities.transactions == jdbc::Support::Unsupported)
+        {
+            self.message("This driver only supports auto-commit", false, cx);
+            return;
+        }
         let Some(tab) = self.active_tab() else {
             return;
         };
@@ -2455,7 +2492,7 @@ impl Workbench {
             .child(div().max_w(px(800.)).mx_auto().v_flex().gap_5()
                 .child(div().flex().items_center().justify_between().child(div().v_flex().gap_1().child(div().text_2xl().font_semibold().child("Connection settings")).child(div().text_sm().text_color(cx.theme().muted_foreground).child("JDBC driver · An isolated session for each SQL tab")))
                     .child(Button::new("close-form").ghost().label("Close").disabled(self.storage_busy).on_click(cx.listener(|this, _, window, cx| { this.form = None; this.focus_query(window, cx); cx.notify(); }))))
-                .child(div().flex().gap_2().children([("PostgreSQL", "jdbc:postgresql://localhost:5432/database", "org.postgresql.Driver"), ("SQLite", "jdbc:sqlite:/absolute/path/database.sqlite", "org.sqlite.JDBC"), ("Oracle", "jdbc:oracle:thin:@//host:1521/service", "oracle.jdbc.OracleDriver")].into_iter().enumerate().map(|(index, (label, url, class))| Button::new(("db-preset", index)).small().label(label).on_click(cx.listener(move |this, _, window, cx| { if let Some(form) = &mut this.form { form.apply_example(url, class, window, cx); } cx.notify(); })))))
+                .child(div().flex().gap_2().children([("PostgreSQL", "jdbc:postgresql://localhost:5432/database", "org.postgresql.Driver"), ("SQLite", "jdbc:sqlite:/absolute/path/database.sqlite", "org.sqlite.JDBC"), ("Oracle", "jdbc:oracle:thin:@//host:1521/service", "oracle.jdbc.OracleDriver"), ("Neo4j", "jdbc:neo4j://localhost:7687/?enableSQLTranslation=true", "org.neo4j.jdbc.Neo4jDriver"), ("Cassandra", "jdbc:cassandra://localhost:9042/workbench?localdatacenter=datacenter1", "com.ing.data.cassandra.jdbc.CassandraDriver")].into_iter().enumerate().map(|(index, (label, url, class))| Button::new(("db-preset", index)).small().label(label).on_click(cx.listener(move |this, _, window, cx| { if let Some(form) = &mut this.form { form.apply_example(url, class, window, cx); } cx.notify(); })))))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Driver examples do not imply verified compatibility. Register the matching trusted JAR. SQLite has no network password; Oracle TCPS uses its own JDBC URL."))
                 .child(Self::field("Connection name", name, cx))
                 .when(postgres || oracle, |el| el.child(div().flex().gap_2().children([(false, "Basic connection"), (true, "Advanced JDBC URL")].into_iter().enumerate().map(|(index, (value, label))| Button::new(("connection-mode", index)).small().label(label).selected(advanced == value).on_click(cx.listener(move |this, _, window, cx| { let result = this.form.as_mut().map(|form| form.use_advanced(value, window, cx)); if let Some(Err(error)) = result { this.message(error.to_string(), true, cx); } cx.notify(); }))))))
@@ -2476,7 +2513,7 @@ impl Workbench {
                 .child(div().flex().gap_4().child(Self::field("Connection timeout (seconds)", timeout, cx)).child(Self::field("Query timeout (seconds; 0 disables JDBC timer)", query_timeout, cx)))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Only general settings are saved in SQLite. Passwords use the selected policy; they are never stored in the profile."))
                 .child(div().flex().justify_end().gap_2()
-                    .child(Button::new("test-connection").label("Test connection").disabled(self.storage_busy || self.test_worker.is_some()).on_click(cx.listener(|this, _, window, cx| this.test_connection(window, cx))))
+                    .child(Button::new("test-connection").label("Test connection").disabled(self.storage_busy || self.test_preparing || self.test_worker.is_some()).on_click(cx.listener(|this, _, window, cx| this.test_connection(window, cx))))
                     .child(Button::new("save-connection").primary().label("Save connection").disabled(self.storage_busy).on_click(cx.listener(|this, _, window, cx| this.save_connection(window, cx))))))
             .into_any_element()
     }
@@ -2488,6 +2525,7 @@ impl Workbench {
         let page_rows = form.page_rows.clone();
         let row_limit = form.row_limit.clone();
         let max_mib = form.max_mib.clone();
+        let max_sessions = form.max_sessions.clone();
         let font_size = form.font_size.clone();
         let theme = form.base.theme;
         let key_fields = form.keybindings.clone();
@@ -2496,7 +2534,8 @@ impl Workbench {
             .child(div().flex().gap_2().children([(core::Theme::System, "System"), (core::Theme::Light, "Light"), (core::Theme::Dark, "Dark")].into_iter().enumerate().map(|(index, (value, label))| Button::new(("theme-choice", index)).label(label).selected(theme == value).on_click(cx.listener(move |this, _, _, cx| { if let Some(form) = &mut this.settings { form.base.theme = value; } cx.notify(); })))))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Bounded results and responsive editing. Changes apply to the next query."))
             .child(div().flex().gap_4().child(Self::field("Rows per page", page_rows, cx)).child(Self::field("Maximum result rows", row_limit, cx)))
-            .child(div().flex().gap_4().child(Self::field("Result memory budget (MiB)", max_mib, cx)).child(Self::field("Editor font size", font_size, cx)))
+            .child(div().flex().gap_4().child(Self::field("Result memory per tab (MiB)", max_mib, cx)).child(Self::field("Editor font size", font_size, cx)))
+            .child(Self::field("Maximum active JDBC sessions (1–32)", max_sessions, cx))
             .child(div().border_t_1().border_color(cx.theme().border).pt_4().v_flex().gap_2().child(div().text_sm().font_semibold().child("Privacy & recovery"))
                 .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Recovery saves SQL text locally in plaintext after one second idle or five seconds of continued editing, for 7 days. Results and passwords are excluded. Turning it off deletes existing recovery drafts."))
                 .child(Button::new("toggle-recovery").label(if form.base.recovery_enabled { "Recovery enabled · Click to disable" } else { "Enable SQL crash recovery" }).selected(form.base.recovery_enabled).on_click(cx.listener(|this, _, _, cx| { if let Some(form) = &mut this.settings { form.base.recovery_enabled = !form.base.recovery_enabled; } cx.notify(); })))
@@ -2554,6 +2593,7 @@ impl Workbench {
         let connected = tab.worker.is_some();
         let busy = tab.busy;
         let c = &tab.capabilities;
+        let supports_transactions = c.transactions != jdbc::Support::Unsupported;
         let capabilities = format!(
             "Transactions: {:?}\nCancellation: {:?}\nQuery timeout: {:?}\nCatalogs: {:?}\nSchemas: {:?}\nTables: {:?}\nColumns: {:?}\nPrimary keys: {:?}\nStreaming: {:?}\nVerified TLS: {:?}",
             c.transactions,
@@ -2645,7 +2685,7 @@ impl Workbench {
                 .child(Button::new("parameters-toggle").ghost().small().label(format!("Parameters ({parameter_count})")).on_click(cx.listener(|this, _, _, cx| { if let Some(tab) = this.active_tab_mut() { tab.show_parameters = !tab.show_parameters; } cx.notify(); })))
                 .child(div().flex_1())
                 .child(Button::new("session-capabilities").small().ghost().label("Capabilities").disabled(!connected).on_click(move |_, window, cx| { let text = capabilities.clone(); window.open_dialog(cx, move |dialog, _, _| dialog.title("Driver capabilities").child(div().text_sm().child("Supported / Unsupported / Unknown are driver reports, not a product compatibility certification.")).child(div().v_flex().gap_2().children(text.lines().map(|line| div().child(line.to_owned()))))); }))
-                .child(Button::new("transaction-mode").small().ghost().label(transaction_label).tooltip(if oracle_manual { "Oracle DDL may implicitly commit even in manual mode. Rollback cannot undo an implicit commit." } else { "Choose auto-commit or finish a manual transaction with Commit / Rollback." }).disabled(!connected || busy || failed_transaction).on_click(cx.listener(|this, _, window, cx| this.toggle_auto_commit(window, cx))))
+                .child(Button::new("transaction-mode").small().ghost().label(transaction_label).tooltip(if !supports_transactions { "This driver only supports auto-commit." } else if oracle_manual { "Oracle DDL may implicitly commit even in manual mode. Rollback cannot undo an implicit commit." } else { "Choose auto-commit or finish a manual transaction with Commit / Rollback." }).disabled(!connected || busy || failed_transaction || !supports_transactions).on_click(cx.listener(|this, _, window, cx| this.toggle_auto_commit(window, cx))))
                 .child(Button::new("commit-query").small().label("Commit").disabled(!connected || busy || !manual || failed_transaction).on_click(cx.listener(|this, _, _, cx| { this.submit_active(core::Command::Commit, "Committing…", cx); })))
                 .child(Button::new("rollback-query").small().label("Rollback").disabled(!connected || busy || !manual).on_click(cx.listener(|this, _, _, cx| { this.submit_active(core::Command::Rollback, "Rolling back…", cx); }))))
             .when(parameters_visible, |el| el.child(div().id("parameters-panel").max_h(px(220.)).overflow_y_scroll().p_3().border_b_1().border_color(cx.theme().border).v_flex().gap_2()
@@ -2969,7 +3009,9 @@ impl Render for Workbench {
 impl Drop for Workbench {
     fn drop(&mut self) {
         if let Some(session) = self.recovery_session.take() {
-            let _ = std::thread::Builder::new().name("recovery-release".into()).spawn(move || drop(session));
+            let _ = std::thread::Builder::new()
+                .name("recovery-release".into())
+                .spawn(move || drop(session));
         }
     }
 }

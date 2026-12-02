@@ -107,7 +107,14 @@ impl ConnectionForm {
                 window,
                 cx,
             ),
-            oracle_pem: input(profile.oracle_pem().map(|p| p.display().to_string()).unwrap_or_default(), window, cx),
+            oracle_pem: input(
+                profile
+                    .oracle_pem()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                window,
+                cx,
+            ),
             connect_timeout: input(profile.connect_timeout_secs.to_string(), window, cx),
             query_timeout: input(profile.query_timeout_secs.to_string(), window, cx),
             secret_policy: profile.secret_policy,
@@ -214,7 +221,10 @@ impl ConnectionForm {
             profile.public_properties.remove("sslrootcert");
         }
         let pem = self.oracle_pem.read(cx).value();
-        profile.set_oracle_pem((profile.dialect() == db_core::jdbc::SqlDialect::Oracle && !pem.trim().is_empty()).then(|| std::path::Path::new(pem.trim())))?;
+        profile.set_oracle_pem(
+            (profile.dialect() == db_core::jdbc::SqlDialect::Oracle && !pem.trim().is_empty())
+                .then(|| std::path::Path::new(pem.trim())),
+        )?;
         let jar_paths = self
             .jars
             .read(cx)
@@ -232,6 +242,7 @@ pub struct SettingsForm {
     pub page_rows: Entity<InputState>,
     pub row_limit: Entity<InputState>,
     pub max_mib: Entity<InputState>,
+    pub max_sessions: Entity<InputState>,
     pub font_size: Entity<InputState>,
     pub keybindings: Vec<(&'static str, Entity<InputState>)>,
     pub base: Preferences,
@@ -251,6 +262,7 @@ impl SettingsForm {
             row_limit: input(prefs.row_limit.to_string(), window, cx),
             max_mib: input((prefs.result_bytes / (1024 * 1024)).to_string(), window, cx),
             font_size: input(prefs.editor_font_size.to_string(), window, cx),
+            max_sessions: input(prefs.max_active_sessions.to_string(), window, cx),
             keybindings: crate::actions::registry()
                 .into_iter()
                 .map(|entry| {
@@ -285,6 +297,12 @@ impl SettingsForm {
             .map_err(|_| invalid())?;
         prefs.row_limit = self
             .row_limit
+            .read(cx)
+            .value()
+            .parse()
+            .map_err(|_| invalid())?;
+        prefs.max_active_sessions = self
+            .max_sessions
             .read(cx)
             .value()
             .parse()

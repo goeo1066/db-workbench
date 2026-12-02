@@ -98,7 +98,7 @@ fn sqlite_round_trip_and_secret_deletion_outbox_are_atomic() {
 #[test]
 fn concurrent_first_opens_preserve_every_registered_profile() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("concurrent.db");
+    let path = dir.path().join("한글 작업 폴더").join("상태.sqlite3");
     let start = std::sync::Barrier::new(6);
     std::thread::scope(|scope| {
         for _ in 0..6 {
@@ -290,7 +290,11 @@ fn driver_hash_changes_require_reregistration() {
 #[test]
 fn runtime_paths_never_depend_on_current_directory() {
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().join("한글 App.app/Contents");
+    let base = dir.path().join(if cfg!(windows) {
+        "DB App.app/Contents"
+    } else {
+        "한글 App.app/Contents"
+    });
     std::fs::create_dir_all(base.join("MacOS")).unwrap();
     std::fs::create_dir_all(base.join("Resources/runtime/bin")).unwrap();
     std::fs::create_dir_all(base.join("Resources/worker")).unwrap();
