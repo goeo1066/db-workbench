@@ -70,3 +70,20 @@ The [GPUI Kit packaging guide](https://gpui-kit.com/docs/packaging/) distinguish
 ## Dependency attribution
 
 Packaging uses the locked Cargo graph for the host target and gathers the dependency versions, license expressions, source locations, and included license or notice files. The app contains this inventory in `licenses/rust-components`. Build and run packaging with the same toolchain and Cargo cache. A missing locked source is a packaging error. The JDBC worker and Java runtime keep their separate license directories. User-selected database drivers stay outside the application archive.
+
+### Windows alpha installation folder
+
+The pinned Java17 launcher has a verified Unicode executable-path limitation on
+Windows. Extract the application to an ASCII folder such as
+`C:\Apps\DBWorkbench`; spaces in the folder are supported. Move only the
+application folder. The Windows account name, database files, JDBC driver JARs,
+and local application state may keep their Unicode names. Database and driver
+paths are tested separately from the Java executable location.
+
+The library refuses a non-ASCII Java executable location before opening a DB
+connection and provides the relocation instruction. Its native package test
+records Unicode runtime launch as `unsupported_observed_failure`, separately
+from the required successful ASCII/space installation and actual TLS query.
+macOS continues to require successful full Unicode relocation. A wide-aware
+jpackage worker launcher remains future design work because its JVM/app argument
+contract differs from the current configurable `java -jar` process.
