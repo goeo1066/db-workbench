@@ -71,8 +71,18 @@ def run(args):
         writer = csv.writer(samples)
         writer.writerow(["elapsed_s", "app_rss_kib", "jvm_rss_kib", "workers"])
         proc = subprocess.Popen([executable, "--phase", "stability"], stdout=log, stderr=subprocess.STDOUT, env=env)
+        progress = state / "stability.tsv"
+        previous_size = 0
+        last_progress = time.monotonic()
         try:
             while proc.poll() is None:
+                if progress.exists():
+                    size = progress.stat().st_size
+                    if size > previous_size:
+                        previous_size = size
+                        last_progress = time.monotonic()
+                if time.monotonic() - last_progress > 120:
+                    raise TimeoutError("Native editor progress stopped for more than 120 seconds")
                 if time.monotonic() - started > args.seconds + 180:
                     raise TimeoutError("Native workload exceeded the duration and shutdown allowance")
                 try:
