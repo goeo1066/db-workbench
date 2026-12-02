@@ -238,21 +238,23 @@ impl Workbench {
             .col_movable(false)
         });
         let subscription = cx.subscribe(&editor, move |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) && let Some(tab) = this.tab_mut(id) {
-                    let repaint_status = !tab.dirty
-                        || tab.persisted_revision == tab.recovery_revision
-                        || tab.recovery_failed;
-                    let now = Instant::now();
-                    tab.dirty = true;
-                    tab.edited_at = Some(now);
-                    tab.checkpoint_pending_since.get_or_insert(now);
-                    tab.recovery_revision += 1;
-                    tab.recovery_failed = false;
-                    // Editor invalidates itself. The workspace only needs a frame
-                    // when dirty/recovery labels actually change.
-                    if repaint_status {
-                        cx.notify();
-                    }
+            if matches!(event, InputEvent::Change)
+                && let Some(tab) = this.tab_mut(id)
+            {
+                let repaint_status = !tab.dirty
+                    || tab.persisted_revision == tab.recovery_revision
+                    || tab.recovery_failed;
+                let now = Instant::now();
+                tab.dirty = true;
+                tab.edited_at = Some(now);
+                tab.checkpoint_pending_since.get_or_insert(now);
+                tab.recovery_revision += 1;
+                tab.recovery_failed = false;
+                // Editor invalidates itself. The workspace only needs a frame
+                // when dirty/recovery labels actually change.
+                if repaint_status {
+                    cx.notify();
+                }
             }
         });
         let profile = self.selected_profile();
