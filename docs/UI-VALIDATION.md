@@ -215,3 +215,18 @@ is not acceptance evidence. Additional stage markers distinguish framework init
 from window construction. Local reduced-runtime tests also passed separate Test
 Connection session cleanup, independent-tab switching, active-profile deletion
 rejection and confirmed deletion while preserving SQL and removing stale context.
+
+The second [hosted run 46936834517](https://github.com/goeo1066/db-workbench/actions/runs/46936834517)
+passed macOS again. On Windows the 8 MiB reservation eliminated startup overflow:
+`native.log` in the Windows evidence artifact contains every scenario PASS and the
+final three-process suite marker. The job nevertheless failed because Python tried
+to print UTF-8 fixture output through its default Windows charmap encoding. This is
+a CI-reporting failure after successful native execution, not a green workflow.
+The wrapper now explicitly configures UTF-8 output and erases cached evidence before
+preparation so a previous PASS cannot survive an early failure. A fresh run is
+required to verify the workflow exit status.
+
+A further regression covers the configured Cmd+Enter/Ctrl+Enter chord through native
+GPUI keydown/up dispatch (instead of directly dispatching ExecuteQuery). Theme writes
+are serialized with Settings: an old full Preferences snapshot must not overwrite a
+new recovery policy. This protects more than the visible color setting.

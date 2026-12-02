@@ -73,6 +73,34 @@ impl NativeHarness {
             .await;
         self.update(cx, |_, _, _| ())
     }
+    async fn key_chord(&self, cx: &mut AsyncApp, chord: &str) -> Result<(), String> {
+        let keystroke = self
+            .handle
+            .update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let keystroke = Keystroke::parse_with_os(chord, cx.platform_info().os)
+                    .expect("valid test chord");
+                window.dispatch_event(
+                    PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+                keystroke
+            })
+            .map_err(|error| error.to_string())?;
+        cx.background_executor()
+            .timer(Duration::from_millis(40))
+            .await;
+        self.handle
+            .update(cx, |_, window, cx| {
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
     fn edit_sql(&self, cx: &mut AsyncApp, sql: &str) -> Result<(), String> {
         self.update(cx, |view, window, cx| {
             let editor = view.active_tab().expect("tab").editor.clone();
@@ -447,7 +475,15 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
                 );
             });
         })?;
-        h.action(cx, ExecuteQuery).await?;
+        h.key_chord(
+            cx,
+            if cfg!(target_os = "macos") {
+                "cmd-enter"
+            } else {
+                "ctrl-enter"
+            },
+        )
+        .await?;
         h.wait(cx, "selected statement result", |view, _| {
             view.active_tab()
                 .is_some_and(|tab| !tab.busy && tab.has_result)
@@ -462,9 +498,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             }),
             "Selected SQL did not execute independently of other statements",
         )?;
-        println!(
-            "PASS selected SQL executes exactly one statement from a multiple-statement editor"
-        );
+        println!("PASS configured execute keyboard chord runs exactly the selected statement");
         eprintln!("STAGE entering manual transaction");
         h.update(cx, |view, window, cx| view.toggle_auto_commit(window, cx))?;
         h.wait(cx, "manual transaction", |view, _| {
@@ -681,7 +715,14 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             view.settings.is_some()
         })
         .await?;
-        h.update(cx, |view, window, cx| view.save_settings(window, cx))?;
+        h.update(cx, |view, window, cx| {
+            view.save_settings(window, cx);
+            view.toggle_theme(window, cx);
+            require(
+                view.preferences.theme == core::Theme::Light,
+                "Theme wrote an older preference snapshot while Settings was saving",
+            )
+        })??;
         h.wait(cx, "settings with disabled shortcuts", |view, _| {
             !view.storage_busy && view.settings.is_none()
         })

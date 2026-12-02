@@ -1977,6 +1977,11 @@ impl Workbench {
     }
 
     fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Preferences are stored together. Serialize theme writes with Settings
+        // so an old snapshot cannot disable newly enabled SQL recovery.
+        if self.storage_busy { return; }
+        self.storage_busy = true;
+        cx.notify();
         let mode = if cx.theme().is_dark() {
             ThemeMode::Light
         } else {
@@ -1993,9 +1998,11 @@ impl Workbench {
             let result = cx
                 .background_spawn(async move { Store::open_default()?.save_preferences(&prefs) })
                 .await;
-            if let Err(error) = result {
-                let _ = this.update(cx, |this, cx| this.message(error.to_string(), true, cx));
-            }
+            let _ = this.update(cx, |this, cx| {
+                this.storage_busy = false;
+                if let Err(error) = result { this.message(error.to_string(), true, cx); }
+                cx.notify();
+            });
         })
         .detach();
     }
