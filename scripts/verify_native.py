@@ -50,6 +50,10 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(prefix='workbench-unpacked-') as unpacked:
         safe_extract(archive,unpacked)
         report=verify(Path(unpacked)/app.name,library)
+    worksheet_report = evidence / 'postgres-worksheet.json'
+    subprocess.run([sys.executable, 'scripts/check_postgres_worksheet.py', '--runtime',
+                    str(library/'target'/'packages'/target), '--report', str(worksheet_report)], cwd=ROOT, check=True)
+    report['native_postgres_worksheet'] = json.loads(worksheet_report.read_text(encoding='utf-8'))
     report['archive_extract']='pass'
     report['native_secret_store']=secret_status
     report_path=ROOT/'target'/'platform-evidence'/f'{target}.json'
