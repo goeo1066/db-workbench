@@ -10,8 +10,8 @@ concurrency:
   group: workbench-native-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 env:
-  # Development integration only. Freeze this to the reviewed library commit before release.
-  JDBC_SOURCE_REF: develop
+  # The library checkout supplies the worker and packaging scripts.
+  JDBC_SOURCE_REF: 42ed0589296a0d0cd40596fb1b073b26a2f34a39
 jobs:
   native:
     strategy:

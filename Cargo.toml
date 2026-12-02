@@ -7,11 +7,11 @@ resolver = "2"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-rust-version = "1.92"
+rust-version = "1.100"
 repository = "https://github.com/goeo1066/db-workbench"
 
 [workspace.dependencies]
-jdbc-for-rust = { path = "../jdbc-for-rust" }
+jdbc-for-rust = { git = "https://github.com/goeo1066/jdbc-for-rust", rev = "5926c101f070cfb0f87298332975650ca8b63700" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

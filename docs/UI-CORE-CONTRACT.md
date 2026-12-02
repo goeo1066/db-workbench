@@ -58,7 +58,7 @@ TSV quoting. Cell preview truncation happens on UTF-8 boundaries.
 
 `quote_identifier` and `table_preview_sql` are dialect helpers. Metadata is
 requested through JDBC, never through UI-authored system catalog SQL.
-`validate_single_statement` follows the library's PostgreSQL parser contract.
+`validate_statement` uses the session dialect. The older `validate_single_statement` entry point retains PostgreSQL semantics.
 SQL command/parameter text never enters default diagnostics or persistent history.
 
 ## Runtime paths
