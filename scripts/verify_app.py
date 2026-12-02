@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import subprocess
 import sys
 import tempfile
 from package_app import hashes, validate_binary
@@ -22,6 +23,13 @@ def verify(app, library_repo, environment=None):
         raise RuntimeError('App manifest path traversal')
     if not executable.is_file(): raise RuntimeError('Native app executable missing')
     validate_binary(executable, manifest['target'])
+    with tempfile.TemporaryDirectory(prefix='workbench-launch-') as empty_dir:
+        output = subprocess.check_output([executable, '--version'], cwd=empty_dir, text=True, timeout=20)
+    if not output.strip().startswith('DB Workbench '):
+        raise RuntimeError('Packaged executable did not report its version')
+    inventory = json.loads((resources / 'licenses' / 'rust-components' / 'index.json').read_text())
+    if not inventory['dependencies']:
+        raise RuntimeError('Missing native dependency attribution')
     if app.suffix == '.app':
         with (app / 'Contents' / 'Info.plist').open('rb') as f: plist = plistlib.load(f)
         if plist['CFBundleExecutable'] != executable.name or plist['CFBundlePackageType'] != 'APPL':
@@ -41,7 +49,7 @@ def verify(app, library_repo, environment=None):
             shutil.copy2(source,destination)
         shutil.copy2(resources/'manifest.json',isolated/'manifest.json')
         runtime_result = verify_runtime(isolated,environment)
-    return {'app_layout': 'pass', 'app_inventory': 'pass', 'runtime': runtime_result, 'native_gui_launch': 'not_run', 'ime_and_interaction': 'not_run', 'clean_machine_install': 'not_run', 'signing': manifest['signing']}
+    return {'native_version_command': output.strip(), 'app_layout': 'pass', 'app_inventory': 'pass', 'runtime': runtime_result, 'native_gui_launch': 'not_run', 'ime_and_interaction': 'not_run', 'clean_machine_install': 'not_run', 'signing': manifest['signing']}
 
 
 if __name__=='__main__':

@@ -12,3 +12,6 @@
 /local/
 /runtime/
 /drivers/
+
+__pycache__/
+*.pyc

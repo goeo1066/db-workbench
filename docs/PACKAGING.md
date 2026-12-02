@@ -66,3 +66,7 @@ The development workflow currently checks out the library's `develop` ref becaus
 Packaging scripts do not create signing certificates, bypass Gatekeeper, disable trust checks, or claim notarization. macOS distribution requires validated nested Java code signing and an accepted notarization result for the exact published artifact. Windows release signing and installer upgrade/uninstall behavior are also separate gates. The `.app` and portable directory are useful for local validation before those steps.
 
 The [GPUI Kit packaging guide](https://gpui-kit.com/docs/packaging/) distinguishes executables, bundles, installers, and signing. Its native build advice informed this layout; application identity, runtime dependency files, and acceptance tests remain this project's responsibility.
+
+## Dependency attribution
+
+Packaging uses the locked Cargo graph for the host target and gathers the dependency versions, license expressions, source locations, and included license or notice files. The app contains this inventory in `licenses/rust-components`. Build and run packaging with the same toolchain and Cargo cache. A missing locked source is a packaging error. The JDBC worker and Java runtime keep their separate license directories. User-selected database drivers stay outside the application archive.

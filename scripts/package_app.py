@@ -10,6 +10,7 @@ import plistlib
 import shutil
 import subprocess
 import struct
+from third_party import collect
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +66,7 @@ def package(binary, runtime_bundle, output, version='0.1.0-alpha.1'):
             executable = app / 'db-workbench.exe'
         shutil.copy2(binary, executable)
         shutil.copy2(ROOT / 'LICENSE', resources / 'licenses' / 'db-workbench-MIT.txt')
+        collect(ROOT, resources / 'licenses' / 'rust-components', expected)
         # App additions are accounted for separately from the immutable runtime manifest.
         git = subprocess.run(['git','rev-parse','HEAD'], cwd=ROOT, capture_output=True, text=True)
         manifest = {'schema_version': 1, 'product': 'DB Workbench', 'version': version, 'target': expected, 'source_commit': git.stdout.strip() if git.returncode == 0 else None, 'runtime_source_commit': runtime_manifest.get('source_commit'), 'executable': executable.relative_to(app).as_posix(), 'resources': resources.relative_to(app).as_posix(), 'signing': 'unsigned developer artifact', 'files_sha256': hashes(app)}
