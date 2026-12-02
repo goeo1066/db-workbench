@@ -570,17 +570,26 @@ impl Workbench {
         });
         let weak = cx.entity().downgrade();
         let title = format!("Connect to {}", profile.name);
-        window.open_dialog(cx, move |dialog, _, _| {
-            let weak = weak.clone(); let password = password.clone(); let profile = profile.clone();
-            dialog.title(title.clone()).child(div().v_flex().gap_3().child("Each SQL tab uses its own session. Credentials stay out of profiles and logs.").child(Input::new(&password)))
-                .footer({
-                    let weak = weak.clone(); let password = password.clone(); let profile = profile.clone();
-                    div().flex().justify_end().gap_2().children(vec![Button::new("connect-cancel").label("Cancel").on_click(|_, window, cx| window.close_dialog(cx)), Button::new("connect-confirm").primary().label("Connect").on_click(move |_, window, cx| {
-                        let credentials = Credentials::new(password.read(cx).value().to_string());
-                        password.update(cx, |state, cx| state.set_value("", window, cx));
-                        window.close_dialog(cx);
-                        let _ = weak.update(cx, |this, cx| this.prepare_connection(id, profile.clone(), credentials, false, cx));
-                    })])
+        let initial_focus = std::cell::Cell::new(true);
+        window.open_alert_dialog(cx, move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                password.focus_handle(cx).focus(window, cx);
+            }
+            let weak = weak.clone();
+            let password = password.clone();
+            let profile = profile.clone();
+            dialog
+                .title(title.clone())
+                .child(Input::new(&password).aria_label("Database password"))
+                .show_cancel(true)
+                .ok_text("Connect")
+                .on_ok(move |_, window, cx| {
+                    let credentials = Credentials::new(password.read(cx).value().to_string());
+                    password.update(cx, |state, cx| state.set_value("", window, cx));
+                    let _ = weak.update(cx, |this, cx| {
+                        this.prepare_connection(id, profile.clone(), credentials, false, cx)
+                    });
+                    true
                 })
         });
     }

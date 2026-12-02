@@ -175,3 +175,5 @@ T-22는 DataGrip에서 참고한 워크시트 실행 범위와 결과 영역을 
 T-22의 연속 한글/emoji 입력 시험에서 자동 줄바꿈의 CoreText 폭 재측정이 macOS UI 스레드를 수분 동안 점유했다. DataGrip의 소프트 랩은 선택 가능한 표시 모드다. 알파의 SQL 워크시트와 셀 검사기는 가로 스크롤을 기본으로 정하고 같은 DB·입력·복구 조건으로 다시 검증한다. [DataGrip의 코드 편집기 표시 설정](https://www.jetbrains.com/help/datagrip/settings-editor-general.html)
 
 DataGrip의 별도 SQL 파일을 편집하고 저장하는 흐름을 유지한다. 디스크에서 미리 발생한 변경은 충돌로 표시한다. Windows의 기존 파일 교체에는 원래 DACL을 보존하는 플랫폼 API를 사용한다. [DataGrip 파일 관리](https://www.jetbrains.com/help/datagrip/working-with-source-code.html) · [Windows 파일 교체 규약](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)
+
+DataGrip의 콘솔별 세션 문맥과 SQL Developer의 명시적 롤백을 T-24에서 교차 검증한다. 두 워크시트는 각기 다른 PostgreSQL 연결이고 취소·거래 종료는 해당 탭 하나에 적용된다. [DataGrip 쿼리 콘솔](https://www.jetbrains.com/help/datagrip/query-console.html)

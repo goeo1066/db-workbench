@@ -234,6 +234,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     if phase == "stability" || phase == "stability-restore" {
         return stability_case(&h, cx, phase == "stability-restore").await;
     }
+    if phase == "postgres" {
+        postgres_case(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "flow" {
         eprintln!("STAGE workspace loaded");
         h.action(cx, NewConnection).await?;
@@ -768,6 +772,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         )?;
         println!("PASS dark mode restored on another process launch");
     }
+    finish_phase(&h, &phase, cx)
+}
+
+fn finish_phase(h: &NativeHarness, phase: &str, cx: &mut AsyncApp) -> Result<(), String> {
     std::fs::write(
         PathBuf::from(std::env::var_os("DB_WORKBENCH_STATE_DIR").unwrap())
             .join(format!("{phase}.done")),
@@ -783,6 +791,9 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
 pub fn native_test_main() {
     let phase = std::env::args().skip_while(|arg| arg != "--phase").nth(1);
     if let Some(phase) = phase {
+        if phase == "postgres" {
+            prepare_postgres().expect("isolated loopback PostgreSQL fixtures");
+        }
         if phase == "stability" {
             prepare_stability().expect("isolated stability fixtures");
         }
@@ -828,7 +839,7 @@ pub fn native_test_main() {
                         show: true,
                         focus: !background_stability,
                         titlebar: Some(TitlebarOptions {
-                            title: Some("DB Workbench · automated SQLite fixtures".into()),
+                            title: Some("DB Workbench · automated database fixtures".into()),
                             ..Default::default()
                         }),
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -838,7 +849,9 @@ pub fn native_test_main() {
                     |window, cx| cx.new(|cx| Workbench::new(window, cx)),
                 )
                 .expect("native test window");
-                if !background_stability { cx.activate(true); }
+                if !background_stability {
+                    cx.activate(true);
+                }
                 eprintln!("STAGE native window created");
                 cx.spawn(async move |cx| {
                     match native_case(NativeHarness { handle, view }, phase, cx).await {
