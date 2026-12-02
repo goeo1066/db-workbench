@@ -29,6 +29,7 @@ pub struct Preferences {
     pub recovery_retention_days: u32,
     pub page_rows: u32,
     pub row_limit: u32,
+    pub max_active_sessions: usize,
     pub result_bytes: usize,
     pub editor_font_size: f32,
 }
@@ -40,6 +41,7 @@ impl Default for Preferences {
             recovery_retention_days: 7,
             page_rows: 200,
             row_limit: 10000,
+            max_active_sessions: 4,
             result_bytes: 64 * 1024 * 1024,
             editor_font_size: 14.0,
         }
@@ -50,13 +52,14 @@ impl Preferences {
         if !(1..=90).contains(&self.recovery_retention_days)
             || !(1..=1000).contains(&self.page_rows)
             || !(1..=100000).contains(&self.row_limit)
+            || !(1..=32).contains(&self.max_active_sessions)
             || self.page_rows > self.row_limit
             || !(1024..=256 * 1024 * 1024).contains(&self.result_bytes)
             || !self.editor_font_size.is_finite()
             || !(10.0..=32.0).contains(&self.editor_font_size)
         {
             return Err(CoreError::Validation(
-                "Invalid recovery retention, result limits or font size".into(),
+                "Invalid recovery retention, session count, result limits or font size".into(),
             ));
         }
         Ok(())

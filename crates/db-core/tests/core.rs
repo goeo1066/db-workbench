@@ -504,6 +504,7 @@ fn migration_backs_up_a_readable_v1_snapshot_and_preserves_preferences() {
     let store = Store::open(&path).unwrap();
     let prefs = store.preferences().unwrap();
     assert_eq!(prefs.theme, Theme::Dark);
+    assert_eq!(prefs.max_active_sessions, 4);
     assert!(!prefs.recovery_enabled);
     let backup = dir
         .path()
@@ -821,4 +822,20 @@ fn process_exit_releases_recovery_ownership_and_restores_the_last_checkpoint() {
     let (_restarted, after) = store.claim_recovery().unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].sql, "SELECT '복구'");
+}
+
+#[test]
+fn active_session_limit_is_persisted_and_old_settings_apply_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("state.sqlite")).unwrap();
+    let mut prefs = store.preferences().unwrap();
+    assert_eq!(prefs.max_active_sessions, 4);
+    prefs.max_active_sessions = 1;
+    store.save_preferences(&prefs).unwrap();
+    assert_eq!(store.preferences().unwrap().max_active_sessions, 1);
+    for invalid in [0, 33] {
+        prefs.max_active_sessions = invalid;
+        assert!(store.save_preferences(&prefs).is_err());
+        assert_eq!(store.preferences().unwrap().max_active_sessions, 1);
+    }
 }
