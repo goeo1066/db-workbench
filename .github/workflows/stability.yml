@@ -1,14 +1,16 @@
 name: Sustained native worksheet verification
 on:
+  workflow_call:
+    inputs:
+      seconds:
+        type: string
+        default: '14400'
   workflow_dispatch:
     inputs:
       seconds:
         description: Duration of sustained native input and SQLite queries
         required: true
         default: '14400'
-  push:
-    branches: ['codex/feature/hosted-stability']
-    paths: ['.github/workflows/stability.yml']
 permissions:
   contents: read
 concurrency:
@@ -76,5 +78,6 @@ jobs:
             db-workbench/target/worksheet-stability/*.csv
             db-workbench/target/worksheet-stability/native.log
             db-workbench/target/worksheet-stability/isolated-state/stability.tsv
+            db-workbench/target/worksheet-stability/isolated-state/timing.json
             db-workbench/target/gui-evidence/build.stderr.log
           if-no-files-found: warn
