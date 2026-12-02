@@ -310,3 +310,13 @@ ADR-018: System/Light/Dark는 저장된 preference로 복원하며 System일 때
 ADR-019 — SQL 저장은 tab별 pending 상태로 중복 시작을 막는다. save 중 Close는 탭을 유지하며 재시도를 안내한다. 로드/저장 시 SHA-256 content fingerprint를 보관하고 파일 작업은 background에서 전역 write mutex를 통해 직렬화한다. 임시 파일 write+flush 뒤 fingerprint를 다시 비교하고 rename한다. 외부 수정/stale tab/존재하는 다른 파일과 충돌하면 기존 파일을 덮어쓰지 않고 Save to another file/Keep editing을 제시한다. 파일 picker 취소나 오류도 pending을 해제하며 탭을 유지한다. 이 방식은 앱 내부 stale overwrite를 막고 일반 외부 편집 충돌을 탐지하나, 비교 직후 rename 직전의 다른 프로세스 경쟁을 모든 OS에서 원자적으로 차단한다고 보장하지 않는다. 읽기/쓰기 모두 20 MiB로 제한하며 잘린 SQL을 저장하지 않는다.
 
 복구 checkpoint 보완: 1초 idle 또는 첫 미보존 수정 후 최대5초 중 먼저 도달한 조건으로 snapshot을 저장한다. 지속 입력으로 저장이 무기한 연기되지 않아야 하며, editor 자체 repaint와 dirty/recovery 상태 전환에 필요한 workspace repaint를 분리한다. 실패는 가시적으로 유지하고 새 편집 또는 사용자 명시 파일저장으로 복구한다.
+
+### T-23 구현·시험 상세화 — 단계 2
+
+실 SQLite 질의로 80개 정수 열과 1,300행을 만들고 page_rows=200, row_limit=1,000으로 다섯 페이지를 읽는다. 실제 DataTable의 visible rows/columns 범위가 전체보다 작고, scroll_to_row/col 또는 공용 scroll/key event 후 목표 범위로 이동했는지 확인한다. 화면 밖 (예: row 900, col 70)의 값은 원래 SQL 산식과 일치해야 한다. 기본 선택은 정상 table selection API와 키 이벤트를 사용하며 mock buffer를 주입하지 않는다.
+
+별도 SELECT는 NULL, 빈 문자열, 12,000자 문자열, 정확한 정수, 한글을 반환한다. table cell label의 bounded preview와 원래 typed value를 대조하고, Inspector를 정상 controller로 열어 readonly Editor가 전달된 전체 값을 보존하는지 확인한다. Inspector 첫 표시에는 그 editor를 한 번만 focus하여 키보드 읽기/찾기가 가능하게 한다. 다시 그릴 때 focus를 빼앗지 않는다.
+
+행 cap 도달 시 buffer limited=true, has_more=false, status의 limit 안내와 추가 fetch 차단을 함께 검증한다. 실제 view frame을 준비하여 렌더 경로까지 지나가되 픽셀 글자/대비를 자동 검증했다고 표현하지 않는다. clipboard 셀/행 복사와 실제 내용 확인은 GitHub hosted CI에만 한정하고 로컬에서는 모두 건너뛴다. 결과 데이터 fixture는 비민감 문자열만 사용하며 사용자의 기존 clipboard를 백업 명목으로 읽는 일도 하지 않는다.
+
+T-23 캡처 상세: 별도 integration helper가 macOS owner-PID로 찾은 window ID에 `screencapture -l`을 적용하고, Windows는 EnumWindows의 PID/창 제목/가시성을 확인한 HWND만 PrintWindow로 저장한다. 앱 제품 소스에 screenshot API나 test mode를 추가하지 않는다. 두 파일은 synthetic SQLite 결과·explorer가 있는 Light/Dark 상태에서 생성하며 검토 전에는 pixel/대비 PASS로 표시하지 않는다.

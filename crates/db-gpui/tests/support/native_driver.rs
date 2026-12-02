@@ -465,6 +465,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             "Column metadata did not contain two columns",
         )?;
         println!("PASS lazy table/column metadata through real worker");
+        grid_workflow(&h, cx).await?;
         let selected_sql = "SELECT 999 AS ignored; SELECT 42 AS selected_value";
         h.edit_sql(cx, selected_sql)?;
         h.update(cx, |view, _, cx| {
@@ -783,6 +784,7 @@ pub fn native_test_main() {
         if phase == "flow" {
             let prefs = Preferences {
                 recovery_enabled: true,
+                row_limit: 1000,
                 theme: core::Theme::Light,
                 ..Preferences::default()
             };
