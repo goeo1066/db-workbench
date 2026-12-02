@@ -1,0 +1,15 @@
+[package]
+name = "db-gpui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Native JDBC database workbench desktop client"
+publish = false
+
+[[bin]]
+name = "db-workbench"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter-sql"] }
+db-core = { path = "../db-core" }

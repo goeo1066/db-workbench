@@ -1,0 +1,130 @@
+use db_core::{
+    ResultBuffer, format_cell,
+    jdbc::{Column as DbColumn, Value},
+};
+use gpui_kit::{
+    component::{
+        ActiveTheme,
+        table::{Column, TableDelegate, TableSelection, TableState},
+    },
+    *,
+};
+
+/// Owns the only UI copy of bounded, typed query data. Rendering never clones a page.
+pub struct ResultGrid {
+    pub buffer: ResultBuffer,
+}
+impl ResultGrid {
+    pub fn new(columns: Vec<DbColumn>, max_rows: usize, max_bytes: usize) -> Self {
+        Self {
+            buffer: ResultBuffer::new(columns, max_rows, max_bytes),
+        }
+    }
+    pub fn selected_values(
+        &self,
+        selection: TableSelection,
+    ) -> Result<Vec<Vec<Value>>, &'static str> {
+        let rows = self.buffer.rows();
+        let mut selected = Vec::new();
+        let mut bytes = 0usize;
+        let mut push = |values: &[Value]| -> Result<(), &'static str> {
+            for value in values {
+                bytes = bytes.saturating_add(match value {
+                    Value::Text(s)
+                    | Value::Decimal(s)
+                    | Value::Date(s)
+                    | Value::Time(s)
+                    | Value::Timestamp(s)
+                    | Value::TimestampTz(s) => s.len(),
+                    Value::Bytes(b) => b.len().saturating_mul(2),
+                    _ => 32,
+                });
+            }
+            if bytes > 1024 * 1024 {
+                return Err("Selection exceeds the 1 MiB clipboard limit. Select fewer cells.");
+            }
+            selected.push(values.to_vec());
+            Ok(())
+        };
+        match selection {
+            TableSelection::None => return Err("Select a result cell, row or column to copy."),
+            TableSelection::Row(row) => {
+                push(rows.get(row).ok_or("Selection is no longer available.")?)?
+            }
+            TableSelection::Column(col) => {
+                for row in rows {
+                    push(std::slice::from_ref(
+                        row.get(col).ok_or("Selection is no longer available.")?,
+                    ))?;
+                }
+            }
+            TableSelection::Cell(row, col) => push(std::slice::from_ref(
+                rows.get(row)
+                    .and_then(|row| row.get(col))
+                    .ok_or("Selection is no longer available.")?,
+            ))?,
+        }
+        Ok(selected)
+    }
+}
+impl TableDelegate for ResultGrid {
+    fn columns_count(&self, _: &App) -> usize {
+        self.buffer.columns().len()
+    }
+    fn rows_count(&self, _: &App) -> usize {
+        self.buffer.rows().len()
+    }
+    fn column(&self, index: usize, _: &App) -> Column {
+        let Some(column) = self.buffer.columns().get(index) else {
+            return Column::new("missing", "Unavailable");
+        };
+        let label = format!("{} · {}", column.label, column.type_name);
+        let column = Column::new(format!("result-column-{index}"), label).width(180.);
+        if matches!(
+            self.buffer.columns()[index].jdbc_type,
+            -6 | 5 | 4 | -5 | 2 | 3 | 6 | 7 | 8
+        ) {
+            column.text_right()
+        } else {
+            column
+        }
+    }
+    fn render_td(
+        &mut self,
+        row: usize,
+        col: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let value = self.buffer.rows().get(row).and_then(|row| row.get(col));
+        let text = value
+            .map(|value| format_cell(value, 4096))
+            .unwrap_or_default();
+        let color = if matches!(value, Some(Value::Null)) {
+            cx.theme().muted_foreground
+        } else {
+            cx.theme().foreground
+        };
+        div().truncate().text_color(color).child(text)
+    }
+    fn cell_label(&self, row: usize, col: usize, _: &App) -> Option<SharedString> {
+        self.buffer
+            .rows()
+            .get(row)
+            .and_then(|row| row.get(col))
+            .map(|value| format_cell(value, 4096).into())
+    }
+    fn render_empty(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(cx.theme().muted_foreground)
+            .child("No rows in this result")
+    }
+}
