@@ -34,6 +34,19 @@ def verify(app, library_repo, environment=None):
         with (app / 'Contents' / 'Info.plist').open('rb') as f: plist = plistlib.load(f)
         if plist['CFBundleExecutable'] != executable.name or plist['CFBundlePackageType'] != 'APPL':
             raise RuntimeError('Info.plist executable/package type mismatch')
+        icon = resources / plist['CFBundleIconFile']
+        raw = icon.read_bytes()
+        if raw[:4] != b'icns' or len(raw) != int.from_bytes(raw[4:8], 'big'):
+            raise RuntimeError('Packaged macOS icon is invalid')
+    elif os.name == 'nt':
+        import ctypes
+        from ctypes import wintypes
+        extract = ctypes.windll.shell32.ExtractIconExW
+        extract.argtypes = [wintypes.LPCWSTR, ctypes.c_int, ctypes.POINTER(wintypes.HICON),
+                            ctypes.POINTER(wintypes.HICON), wintypes.UINT]
+        extract.restype = wintypes.UINT
+        if not 1 <= extract(str(executable), -1, None, None, 0) < 256:
+            raise RuntimeError('Packaged Windows executable has no icon group')
     sys.path.insert(0,str(library_repo / 'scripts'))
     from verify_bundle import verify as verify_runtime
     # The Windows resource root also holds the app executable and app manifest;
@@ -49,7 +62,7 @@ def verify(app, library_repo, environment=None):
             shutil.copy2(source,destination)
         shutil.copy2(resources/'manifest.json',isolated/'manifest.json')
         runtime_result = verify_runtime(isolated,environment)
-    return {'native_version_command': output.strip(), 'app_layout': 'pass', 'app_inventory': 'pass', 'runtime': runtime_result, 'native_gui_launch': 'not_run', 'ime_and_interaction': 'not_run', 'clean_machine_install': 'not_run', 'signing': manifest['signing']}
+    return {'native_version_command': output.strip(), 'app_layout': 'pass', 'native_app_icon': 'pass', 'app_inventory': 'pass', 'runtime': runtime_result, 'native_gui_launch': 'not_run', 'ime_and_interaction': 'not_run', 'clean_machine_install': 'not_run', 'signing': manifest['signing']}
 
 
 if __name__=='__main__':

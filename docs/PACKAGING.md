@@ -9,6 +9,7 @@ macOS:
 DB Workbench.app/
   Contents/MacOS/db-workbench
   Contents/Info.plist
+  Contents/Resources/DBWorkbench.icns
   Contents/Resources/runtime/bin/java
   Contents/Resources/worker/jdbc-worker.jar
   Contents/Resources/worker/lib/gson-<version>.jar
@@ -59,7 +60,7 @@ The verifier checks all app file hashes, executable/Info.plist consistency, then
 
 Native CI invokes `jdbc-for-rust/scripts/ci_native.py` with this project's `verify_native.py` as its downstream command. The library's disposable TLS PostgreSQL cluster remains alive during client tests. Client verification builds all workspace targets, packages the release UI executable, creates the ZIP, extracts it, checks the package, and writes a layered evidence JSON. No scheduled workflows are configured.
 
-The development workflow currently checks out the library's `develop` ref because both repositories are being integrated. Before a release, freeze `JDBC_SOURCE_REF` and Cargo dependency resolution to a reviewed immutable commit and record both source SHAs. A floating development ref is not a reproducible release lock.
+Cargo and the native workflows pin the library to an immutable Git commit. Each application manifest records both the application source commit and the runtime package source commit.
 
 ## Distribution readiness
 
@@ -87,3 +88,7 @@ from the required successful ASCII/space installation and actual TLS query.
 macOS continues to require successful full Unicode relocation. A wide-aware
 jpackage worker launcher remains future design work because its JVM/app argument
 contract differs from the current configurable `java -jar` process.
+
+## Application artwork
+
+The original [application artwork](../assets/app-icon.png) shows a cyan database stack and an ivory SQL caret on a blue square. On macOS, run `python3 scripts/build_icons.py` to regenerate the multi-resolution ICNS and ICO files from this source. The macOS bundle identifies its ICNS in Info.plist. The Windows binary embeds the icon group as resource 101. Native package verification reads the bundled icon on macOS and queries the executable through the Windows Shell API on Windows.

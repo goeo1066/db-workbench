@@ -337,3 +337,5 @@ PostgreSQL 확인은 프로필을 저장하는 로컬 저장소에서 실제로 
 T-23 캡처 상세: 별도 integration helper가 macOS owner-PID로 찾은 window ID에 `screencapture -l`을 적용하고, Windows는 EnumWindows의 PID/창 제목/가시성을 확인한 HWND만 PrintWindow로 저장한다. 앱 제품 소스에 screenshot API나 test mode를 추가하지 않는다. 두 파일은 synthetic SQLite 결과·explorer가 있는 Light/Dark 상태에서 생성하며 검토 전에는 pixel/대비 PASS로 표시하지 않는다.
 
 실제 화면 검수 수정: 하단에는 현재 탭의 프로필명과 dialect 설명을 표시한다. JDBC metadata product 필드가 계약에 없으므로 검증된 DB product라는 표시는 하지 않는다. 첫 프로필 생성은 빈 sidebar의 New connection 주 액션으로 노출하고 검색만 비었을 때 No matching connections를 표시한다. 상태/행동에 기여하지 않는 반복 홍보 문구는 제거한다.
+
+DB Workbench 고유 아이콘은 두 플랫폼의 파일 관리자, Dock과 작업 표시줄에서 앱을 식별한다. 동일한 투명 PNG에서 ICNS와 여러 크기의 ICO를 만든다.

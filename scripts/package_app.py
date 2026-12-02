@@ -57,7 +57,8 @@ def package(binary, runtime_bundle, output, version='0.1.0-alpha.1'):
             resources = app / 'Contents' / 'Resources'
             executable.parent.mkdir(parents=True)
             shutil.copytree(runtime_bundle, resources)
-            plist = {'CFBundleName': 'DB Workbench', 'CFBundleDisplayName': 'DB Workbench', 'CFBundleIdentifier': 'com.goeo.db-workbench', 'CFBundleExecutable': 'db-workbench', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': version.split('-')[0], 'CFBundleVersion': version.split('-')[0], 'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True}
+            shutil.copy2(ROOT / 'assets' / 'app-icon.icns', resources / 'DBWorkbench.icns')
+            plist = {'CFBundleIconFile': 'DBWorkbench.icns', 'CFBundleName': 'DB Workbench', 'CFBundleDisplayName': 'DB Workbench', 'CFBundleIdentifier': 'com.goeo.db-workbench', 'CFBundleExecutable': 'db-workbench', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': version.split('-')[0], 'CFBundleVersion': version.split('-')[0], 'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True}
             with (app / 'Contents' / 'Info.plist').open('wb') as f: plistlib.dump(plist, f)
         else:
             app = output / 'DBWorkbench'
