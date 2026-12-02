@@ -1,0 +1,68 @@
+# DB Workbench native packages
+
+The current packaging pipeline prepares **unsigned developer builds**, not signed or notarized end-user installers. Successful packaging is separate from a passing native GUI/IME test.
+
+## Layout and runtime discovery contract
+
+```text
+macOS:
+DB Workbench.app/
+  Contents/MacOS/db-workbench
+  Contents/Info.plist
+  Contents/Resources/runtime/bin/java
+  Contents/Resources/worker/jdbc-worker.jar
+  Contents/Resources/worker/lib/gson-<version>.jar
+  Contents/Resources/licenses/
+  Contents/Resources/manifest.json
+  app-manifest.json
+
+Windows:
+DBWorkbench/
+  db-workbench.exe
+  runtime/bin/java.exe
+  worker/jdbc-worker.jar
+  worker/lib/gson-<version>.jar
+  licenses/
+  manifest.json
+  app-manifest.json
+```
+
+`current_exe()` is the discovery anchor. On macOS use the executable's parent `../Resources`; on Windows use its parent directory. Never use the launch working directory or silently fall back to a system Java installation. The bundled library smoke executable in `bin/` is retained for package verification.
+
+The stable application identifier is `com.goeo.db-workbench`. Initial macOS minimum is 15.0, matching the selected GPUI Kit candidate. The binary targets are macOS ARM64 and Windows x64 MSVC; packaging runs on each native host.
+
+## Building
+
+Build the `jdbc-for-rust` sibling repository first using its explicit worker/JRE packaging workflow. The runtime package contains a pinned, checksum-verified Java17 jlink image, Gson, legal notices, and the Rust `jdbc-smoke` binary. The client copies this exact runtime package rather than independently reconstructing its Java dependency versions.
+
+```sh
+cargo build --locked --release -p db-gpui
+python scripts/package_app.py \
+  --binary target/release/db-workbench \
+  --runtime-bundle ../jdbc-for-rust/target/packages/macos-aarch64 \
+  --output target/packages/macos-aarch64
+```
+
+On Windows use `target/release/db-workbench.exe` and the `windows-x86_64` runtime. Existing output directories are rejected instead of overwritten. Mutable profiles, SQL drafts, and credentials never go into the installed application directory.
+
+## Validation
+
+```sh
+python scripts/verify_app.py 'target/packages/macos-aarch64/DB Workbench.app' \
+  --library-repo ../jdbc-for-rust \
+  --report target/platform-evidence/app.json
+```
+
+A real test database and `JDBC_TEST_URL`, `JDBC_TEST_USER`, `JDBC_TEST_PASSWORD`, `JDBC_TEST_DRIVER_JAR` environment inputs are required. Credentials are test-only and are not inserted into the package or manifest.
+
+The verifier checks all app file hashes, executable/Info.plist consistency, then independently verifies the copied runtime's original manifest. It executes the Rust JDBC smoke in a Unicode/space path, unrelated cwd, and environment without system Java access. This establishes the packaged JDBC dependency path, **not that a user can edit SQL or interact with the GUI**.
+
+Native CI invokes `jdbc-for-rust/scripts/ci_native.py` with this project's `verify_native.py` as its downstream command. The library's disposable TLS PostgreSQL cluster remains alive during client tests. Client verification builds all workspace targets, packages the release UI executable, creates the ZIP, extracts it, checks the package, and writes a layered evidence JSON. No scheduled workflows are configured.
+
+The development workflow currently checks out the library's `develop` ref because both repositories are being integrated. Before a release, freeze `JDBC_SOURCE_REF` and Cargo dependency resolution to a reviewed immutable commit and record both source SHAs. A floating development ref is not a reproducible release lock.
+
+## Distribution readiness
+
+Packaging scripts do not create signing certificates, bypass Gatekeeper, disable trust checks, or claim notarization. macOS distribution requires validated nested Java code signing and an accepted notarization result for the exact published artifact. Windows release signing and installer upgrade/uninstall behavior are also separate gates. The `.app` and portable directory are useful for local validation before those steps.
+
+The [GPUI Kit packaging guide](https://gpui-kit.com/docs/packaging/) distinguishes executables, bundles, installers, and signing. Its native build advice informed this layout; application identity, runtime dependency files, and acceptance tests remain this project's responsibility.
