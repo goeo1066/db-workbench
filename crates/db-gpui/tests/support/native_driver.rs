@@ -13,8 +13,7 @@ impl NativeHarness {
     ) -> Result<R, String> {
         self.handle
             .update(cx, |_, window, cx| {
-                let result = self.view.update(cx, |view, cx| f(view, window, cx));
-                result
+                self.view.update(cx, |view, cx| f(view, window, cx))
             })
             .map_err(|error| error.to_string())
     }
@@ -132,28 +131,71 @@ async fn input_protocol(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Stri
         let editor = view.active_tab().unwrap().editor.clone();
         let mut handler = ElementInputHandler::new(window.bounds(), editor.clone());
         let mut adjusted = None;
-        require(handler.text_for_range(1..3, &mut adjusted, window, cx).as_deref() == Some("🦀"), "UTF-16 emoji range did not preserve the surrogate pair")?;
+        require(
+            handler
+                .text_for_range(1..3, &mut adjusted, window, cx)
+                .as_deref()
+                == Some("🦀"),
+            "UTF-16 emoji range did not preserve the surrogate pair",
+        )?;
         for (index, preedit) in ["ㅎ", "하", "한", "한글"].into_iter().enumerate() {
-            handler.replace_and_mark_text_in_range((index == 0).then_some(1..3), preedit, Some(preedit.encode_utf16().count()..preedit.encode_utf16().count()), window, cx);
-            require(editor.read(cx).value().as_ref() == format!("A{preedit}Z"), "Korean marked text accumulated instead of replacing preedit")?;
-            require(editor.read(cx).is_composing(), "Editor did not mark IME composition active")?;
+            handler.replace_and_mark_text_in_range(
+                (index == 0).then_some(1..3),
+                preedit,
+                Some(preedit.encode_utf16().count()..preedit.encode_utf16().count()),
+                window,
+                cx,
+            );
+            require(
+                editor.read(cx).value().as_ref() == format!("A{preedit}Z"),
+                "Korean marked text accumulated instead of replacing preedit",
+            )?;
+            require(
+                editor.read(cx).is_composing(),
+                "Editor did not mark IME composition active",
+            )?;
         }
         handler.unmark_text(window, cx);
-        require(!editor.read(cx).is_composing() && handler.marked_text_range(window, cx).is_none(), "Unmark did not end composition")?;
+        require(
+            !editor.read(cx).is_composing() && handler.marked_text_range(window, cx).is_none(),
+            "Unmark did not end composition",
+        )?;
         Ok(())
     })??;
     h.action(cx, Undo).await?;
-    require(h.update(cx, |view, _, cx| view.active_tab().unwrap().editor.read(cx).value().as_ref() == "A🦀Z")?, "Composition undo did not restore the original emoji")?;
+    require(
+        h.update(cx, |view, _, cx| {
+            view.active_tab().unwrap().editor.read(cx).value().as_ref() == "A🦀Z"
+        })?,
+        "Composition undo did not restore the original emoji",
+    )?;
     h.action(cx, Redo).await?;
-    require(h.update(cx, |view, _, cx| view.active_tab().unwrap().editor.read(cx).value().as_ref() == "A한글Z")?, "Composition redo did not restore committed Korean")?;
+    require(
+        h.update(cx, |view, _, cx| {
+            view.active_tab().unwrap().editor.read(cx).value().as_ref() == "A한글Z"
+        })?,
+        "Composition redo did not restore committed Korean",
+    )?;
     h.action(cx, Search).await?;
-    require(h.update(cx, |view, _, cx| view.active_tab().unwrap().editor.read(cx).search_session().open)?, "Editor Find action did not open search")?;
+    require(
+        h.update(cx, |view, _, cx| {
+            view.active_tab()
+                .unwrap()
+                .editor
+                .read(cx)
+                .search_session()
+                .open
+        })?,
+        "Editor Find action did not open search",
+    )?;
     h.update(cx, |view, window, cx| {
         let editor = view.active_tab().unwrap().editor.clone();
         editor.update(cx, |editor, cx| editor.close_search(cx));
         editor.focus_handle(cx).focus(window, cx);
     })?;
-    println!("PASS native editor protocol Korean composition, UTF-16 emoji, Undo/Redo and Find (not OS IME)");
+    println!(
+        "PASS native editor protocol Korean composition, UTF-16 emoji, Undo/Redo and Find (not OS IME)"
+    );
     Ok(())
 }
 
@@ -164,6 +206,74 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     if phase == "flow" {
         eprintln!("STAGE workspace loaded");
         h.action(cx, NewConnection).await?;
+        h.update(cx, |view, window, cx| -> Result<(), String> {
+            let form = view.form.as_mut().expect("connection form");
+            form.apply_example(
+                "jdbc:postgresql://localhost:5432/example",
+                "org.postgresql.Driver",
+                window,
+                cx,
+            );
+            require(
+                !form.advanced,
+                "PostgreSQL example did not use basic fields",
+            )?;
+            form.database
+                .update(cx, |input, cx| input.set_value("한 글/data", window, cx));
+            let roundtrip = form.jdbc_url(cx).map_err(|e| e.to_string())?;
+            form.use_advanced(true, window, cx)
+                .map_err(|e| e.to_string())?;
+            require(
+                form.url.read(cx).value().as_ref() == roundtrip,
+                "Basic to advanced dropped endpoint data",
+            )?;
+            form.use_advanced(false, window, cx)
+                .map_err(|e| e.to_string())?;
+            require(
+                form.database.read(cx).value().as_ref() == "한 글/data",
+                "Advanced round-trip changed database name",
+            )?;
+            form.use_advanced(true, window, cx)
+                .map_err(|e| e.to_string())?;
+            let custom = "jdbc:postgresql://localhost:5432/example?ApplicationName=native-test";
+            form.url
+                .update(cx, |input, cx| input.set_value(custom, window, cx));
+            require(
+                form.use_advanced(false, window, cx).is_err()
+                    && form.advanced
+                    && form.url.read(cx).value().as_ref() == custom,
+                "Lossy basic conversion silently dropped URL options",
+            )?;
+            form.apply_example(
+                "jdbc:oracle:thin:@tcps://host:2484/service",
+                "oracle.jdbc.OracleDriver",
+                window,
+                cx,
+            );
+            require(
+                form.oracle_tcps && !form.advanced,
+                "Oracle basic TCPS example was not preserved",
+            )?;
+            let pem_path = std::env::temp_dir().join("native-ca.pem");
+            form.oracle_pem.update(cx, |input, cx| {
+                input.set_value(pem_path.display().to_string(), window, cx)
+            });
+            require(
+                form.draft(cx)
+                    .map_err(|e| e.to_string())?
+                    .profile
+                    .oracle_pem()
+                    .as_deref()
+                    == Some(pem_path.as_path()),
+                "Oracle PEM path was not retained",
+            )?;
+            form.oracle_pem
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            Ok(())
+        })??;
+        println!(
+            "PASS basic/advanced endpoint round-trip, advanced-option preservation and Oracle PEM form"
+        );
         h.update(cx, |view, window, cx| {
             view.form.as_mut().unwrap().apply_example(
                 "jdbc:sqlite::memory:",
@@ -266,6 +376,34 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             "Column metadata did not contain two columns",
         )?;
         println!("PASS lazy table/column metadata through real worker");
+        let selected_sql = "SELECT 999 AS ignored; SELECT 42 AS selected_value";
+        h.edit_sql(cx, selected_sql)?;
+        h.update(cx, |view, _, cx| {
+            view.active_tab().unwrap().editor.update(cx, |editor, cx| {
+                editor.set_selected_range(
+                    selected_sql.find("SELECT 42").unwrap()..selected_sql.len(),
+                    cx,
+                );
+            });
+        })?;
+        h.action(cx, ExecuteQuery).await?;
+        h.wait(cx, "selected statement result", |view, _| {
+            view.active_tab()
+                .is_some_and(|tab| !tab.busy && tab.has_result)
+        })
+        .await?;
+        require(
+            h.rows(cx)?.first().is_some_and(|row| {
+                matches!(
+                    row.first(),
+                    Some(jdbc::Value::Int32(42) | jdbc::Value::Int64(42))
+                )
+            }),
+            "Selected SQL did not execute independently of other statements",
+        )?;
+        println!(
+            "PASS selected SQL executes exactly one statement from a multiple-statement editor"
+        );
         eprintln!("STAGE entering manual transaction");
         h.update(cx, |view, window, cx| view.toggle_auto_commit(window, cx))?;
         h.wait(cx, "manual transaction", |view, _| {
@@ -276,6 +414,33 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         .await?;
         h.sql(cx, "INSERT INTO e2e_items VALUES (2, 'must rollback')")
             .await?;
+        h.edit_sql(cx, "INSERT INTO e2e_items VALUES (1, 'duplicate')")?;
+        h.action(cx, ExecuteQuery).await?;
+        h.wait(cx, "failed manual transaction", |view, _| {
+            view.active_tab().is_some_and(|tab| {
+                !tab.busy && tab.state.transaction == jdbc::TransactionState::ManualFailed
+            })
+        })
+        .await?;
+        require(
+            h.update(cx, |view, _, cx| {
+                !view.action_allowed(&ExecuteQuery, cx)
+                    && !view.action_allowed(&Commit, cx)
+                    && view.action_allowed(&Rollback, cx)
+                    && view.action_allowed(&Disconnect, cx)
+            })?,
+            "Failed transaction action policy mismatch",
+        )?;
+        h.action(cx, Commit).await?;
+        require(
+            h.update(cx, |view, _, _| {
+                view.active_tab().is_some_and(|tab| {
+                    !tab.busy && tab.state.transaction == jdbc::TransactionState::ManualFailed
+                })
+            })?,
+            "Commit escaped the failed transaction guard",
+        )?;
+        println!("PASS failed transaction blocks execute/commit and preserves rollback/close");
         h.action(cx, Disconnect).await?;
         require(
             h.update(cx, |_, window, cx| window.has_active_dialog(cx))?,
@@ -369,6 +534,25 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         )?;
         h.update(cx, |_, window, cx| window.close_dialog(cx))?;
         println!("PASS pending SQL saves, close protection and external-file conflict dialog");
+        let starting_revision = h.update(cx, |view, _, _| {
+            view.active_tab().unwrap().persisted_revision
+        })?;
+        let started = Instant::now();
+        let mut input_count = 0;
+        while started.elapsed() < Duration::from_millis(6500) {
+            input_count += 1;
+            h.edit_sql(cx, &format!("SELECT {input_count} AS continuous_typing"))?;
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+        }
+        require(
+            h.update(cx, |view, _, _| {
+                view.active_tab().unwrap().persisted_revision > starting_revision
+            })?,
+            "Continuous input starved recovery beyond the maximum checkpoint age",
+        )?;
+        println!("PASS continuous input checkpoints before any one-second idle period");
         h.edit_sql(cx, RECOVERY_SQL)?;
         h.wait(cx, "recovery persisted", |view, _| {
             view.active_tab().is_some_and(|tab| {
@@ -408,11 +592,6 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     )?;
     println!("PASS fresh process recovered exact SQL with no automatic connection");
     if phase == "restore" {
-        h.update(cx, |view, window, cx| {
-            eprintln!("FOCUS editor={} root={} available={} root_available={}", view.active_tab().unwrap().editor.focus_handle(cx).is_focused(window), view.focus.is_focused(window), window.is_action_available(&ShowSettings, cx), window.is_action_available_in(&ShowSettings, &view.focus));
-            for tab in &view.tabs { eprintln!("TAB {} bounds={:?} available={}", tab.id, tab.editor.read(cx).input_bounds(), window.is_action_available_in(&ShowSettings, &tab.editor.focus_handle(cx))); }
-            view.focus_query(window, cx);
-        })?;
         h.action(cx, ShowSettings).await?;
         h.wait(cx, "settings action opened pane", |view, _| {
             view.settings.is_some()

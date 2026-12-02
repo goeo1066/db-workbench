@@ -13,7 +13,7 @@ mod parameters;
 mod sql_file;
 mod app {
     include!("../src/app.rs");
-    include!("native_driver.rs");
+    include!("support/native_driver.rs");
 }
 fn main() {
     app::native_test_main();
