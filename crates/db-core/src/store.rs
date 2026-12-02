@@ -1,3 +1,7 @@
+#[path = "recovery.rs"]
+mod recovery;
+pub use recovery::RecoverySession;
+
 use crate::{
     CoreError, CoreResult, CredentialCache, Credentials, Profile, SecretPolicy, SecretStore,
 };
@@ -145,7 +149,11 @@ impl Store {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
-            options.open(&path).map_err(storage)?;
+            match options.open(&path) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(storage(error)),
+            }
         }
         let mut connection = Connection::open(&path).map_err(storage)?;
         connection
@@ -160,15 +168,26 @@ impl Store {
             ));
         }
         if version == 0 {
-            let tables: i64 = connection.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|row|row.get(0)).map_err(storage)?;
-            if tables != 0 {
-                return Err(CoreError::Storage(
-                    "Unrecognized state database; it was not modified".into(),
-                ));
+            // Other windows can open the same new profile store during startup.
+            // Inspect and initialize the schema while holding the SQLite write lock.
+            let tx = connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let current: i64 = tx
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .map_err(storage)?;
+            if current == 0 {
+                let tables: i64 = tx.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'", [], |row| row.get(0)).map_err(storage)?;
+                if tables != 0 {
+                    return Err(CoreError::Storage(
+                        "Unrecognized state database; it was not modified".into(),
+                    ));
+                }
+                tx.execute_batch("CREATE TABLE profiles(id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE preferences(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL); CREATE TABLE secret_deletions(credential_key TEXT PRIMARY KEY); CREATE TABLE keybindings(action TEXT PRIMARY KEY, chord TEXT NOT NULL);").map_err(storage)?;
+                tx.execute_batch(DRAFT_SCHEMA).map_err(storage)?;
+            } else if current != 2 {
+                return Err(storage("schema changed during initialization"));
             }
-            let tx = connection.transaction().map_err(storage)?;
-            tx.execute_batch("CREATE TABLE profiles(id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE preferences(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL); CREATE TABLE secret_deletions(credential_key TEXT PRIMARY KEY); CREATE TABLE keybindings(action TEXT PRIMARY KEY, chord TEXT NOT NULL); PRAGMA user_version=1;").map_err(storage)?;
-            tx.execute_batch(DRAFT_SCHEMA).map_err(storage)?;
             tx.commit().map_err(storage)?;
         } else if version == 1 {
             // Capture a consistent snapshot, including committed WAL pages.
@@ -200,9 +219,26 @@ impl Store {
         connection
             .pragma_update(None, "secure_delete", true)
             .map_err(storage)?;
-        connection
-            .pragma_update(None, "journal_mode", "WAL")
-            .map_err(storage)?;
+        // Switching an existing rollback journal to WAL can report SQLITE_BUSY
+        // immediately when another connection is also upgrading its read lock.
+        // Retrying this idempotent pragma preserves the schema and both writers.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match connection.pragma_update(None, "journal_mode", "WAL") {
+                Ok(()) => break,
+                Err(error)
+                    if matches!(
+                        error.sqlite_error_code(),
+                        Some(
+                            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                        )
+                    ) && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => return Err(storage(error)),
+            }
+        }
         connection
             .pragma_update(None, "foreign_keys", true)
             .map_err(storage)?;
@@ -233,7 +269,10 @@ impl Store {
     pub fn save_profile(&mut self, profile: &Profile) -> CoreResult<()> {
         profile.validate()?;
         let body = serde_json::to_string(profile).map_err(storage)?;
-        let tx = self.connection.transaction().map_err(storage)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage)?;
         let old: Option<String> = tx
             .query_row(
                 "SELECT body FROM profiles WHERE id=?1",
@@ -263,7 +302,10 @@ impl Store {
         tx.commit().map_err(storage)
     }
     pub fn delete_profile(&mut self, id: &str) -> CoreResult<()> {
-        let tx = self.connection.transaction().map_err(storage)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage)?;
         let old: Option<String> = tx
             .query_row("SELECT body FROM profiles WHERE id=?1", [id], |row| {
                 row.get(0)
@@ -390,19 +432,7 @@ impl Store {
     }
     pub fn drafts(&self) -> CoreResult<Vec<Draft>> {
         self.purge_drafts()?;
-        let mut q=self.connection.prepare("SELECT tab_id,title,sql,profile_id,updated_at FROM drafts ORDER BY updated_at DESC,tab_id").map_err(storage)?;
-        q.query_map([], |r| {
-            Ok(Draft {
-                tab_id: r.get(0)?,
-                title: r.get(1)?,
-                sql: r.get(2)?,
-                profile_id: r.get(3)?,
-                updated_at_unix: r.get::<_, i64>(4)?.max(0) as u64,
-            })
-        })
-        .map_err(storage)?
-        .collect::<Result<_, _>>()
-        .map_err(storage)
+        read_drafts(&self.connection)
     }
     pub fn save_draft(&self, draft: &Draft) -> CoreResult<()> {
         if draft.tab_id.is_empty()
@@ -457,7 +487,10 @@ impl Store {
         &mut self,
         bindings: &std::collections::BTreeMap<String, String>,
     ) -> CoreResult<()> {
-        let tx = self.connection.transaction().map_err(storage)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage)?;
         write_bindings(&tx, bindings)?;
         tx.commit().map_err(storage)
     }
@@ -552,4 +585,20 @@ fn write_bindings(
         .map_err(storage)?;
     }
     Ok(())
+}
+
+fn read_drafts(connection: &Connection) -> CoreResult<Vec<Draft>> {
+    let mut q=connection.prepare("SELECT tab_id,title,sql,profile_id,updated_at FROM drafts ORDER BY updated_at DESC,tab_id").map_err(storage)?;
+    q.query_map([], |r| {
+        Ok(Draft {
+            tab_id: r.get(0)?,
+            title: r.get(1)?,
+            sql: r.get(2)?,
+            profile_id: r.get(3)?,
+            updated_at_unix: r.get::<_, i64>(4)?.max(0) as u64,
+        })
+    })
+    .map_err(storage)?
+    .collect::<Result<_, _>>()
+    .map_err(storage)
 }

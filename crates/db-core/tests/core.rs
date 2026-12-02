@@ -96,6 +96,25 @@ fn sqlite_round_trip_and_secret_deletion_outbox_are_atomic() {
     assert_eq!(store.cleanup_secrets(&MemorySecrets::default()).unwrap(), 0);
 }
 #[test]
+fn concurrent_first_opens_preserve_every_registered_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("concurrent.db");
+    let start = std::sync::Barrier::new(6);
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            let path = &path;
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                let mut store = Store::open(path).unwrap();
+                store.save_profile(&profile()).unwrap();
+            });
+        }
+    });
+    assert_eq!(Store::open(path).unwrap().profiles().unwrap().len(), 6);
+}
+
+#[test]
 fn rejects_newer_unrecognized_and_corrupt_databases_without_reset() {
     let dir = tempfile::tempdir().unwrap();
     let newer = dir.path().join("newer.db");
@@ -666,4 +685,131 @@ fn settings_allow_disabled_actions_and_rollback_draft_deletion_on_invalid_shortc
     assert!(store.preferences().unwrap().recovery_enabled);
     assert_eq!(store.drafts().unwrap().len(), 1);
     assert_eq!(store.keybindings().unwrap(), keys);
+}
+
+#[test]
+fn oracle_wallet_profiles_store_only_local_pem_paths_and_require_verified_tcps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = profile();
+    p.jdbc_url = "jdbc:oracle:thin:@tcps://localhost:2484/service".into();
+    p.driver_class = "oracle.jdbc.OracleDriver".into();
+    p.public_properties.clear();
+    let path = dir.path().join("인증 CA.pem");
+    p.set_oracle_pem(Some(&path)).unwrap();
+    p.validate().unwrap();
+    assert_eq!(p.oracle_pem().unwrap(), path);
+    p.jdbc_url = "jdbc:oracle:thin:@//localhost:1521/service".into();
+    assert!(p.validate().is_err());
+    p.jdbc_url = "jdbc:oracle:thin:@tcps://localhost:2484/service".into();
+    p.public_properties.insert(
+        "oracle.net.wallet_location".into(),
+        "data:;base64,private-material".into(),
+    );
+    assert!(p.validate().is_err());
+    p.set_oracle_pem(None).unwrap();
+    p.public_properties
+        .insert("oracle.net.ssl_server_dn_match".into(), "false".into());
+    assert!(p.validate().is_err());
+}
+
+#[test]
+fn concurrent_instances_only_restore_abandoned_sql_drafts() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state.sqlite");
+    let mut first = Store::open(&path).unwrap();
+    let mut second = Store::open(&path).unwrap();
+    first
+        .save_preferences(&Preferences {
+            recovery_enabled: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let draft = Draft {
+        tab_id: "legacy-tab".into(),
+        title: "Unsaved".into(),
+        sql: "SELECT '한글'".into(),
+        profile_id: None,
+        updated_at_unix: 0,
+    };
+    first.save_draft(&draft).unwrap();
+    let (first_owner, first_tabs) = first.claim_recovery().unwrap();
+    assert_eq!(first_tabs.len(), 1);
+    assert_ne!(first_tabs[0].tab_id, "legacy-tab");
+    assert_eq!(first_tabs[0].sql, draft.sql);
+    let (second_owner, second_tabs) = second.claim_recovery().unwrap();
+    assert!(second_tabs.is_empty());
+    let second_draft = Draft {
+        tab_id: second_owner.new_tab_id(),
+        sql: "SELECT 2".into(),
+        ..draft.clone()
+    };
+    second.save_draft(&second_draft).unwrap();
+    let abandoned_id = first_tabs[0].tab_id.clone();
+    drop(first_owner);
+    let (_third_owner, recovered) = first.claim_recovery().unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].sql, draft.sql);
+    assert_ne!(recovered[0].tab_id, abandoned_id);
+    // A delayed close in the old UI cannot delete the newly claimed copy.
+    first.delete_draft(&abandoned_id).unwrap();
+    assert_eq!(second.drafts().unwrap().len(), 2);
+    second.delete_draft(&second_draft.tab_id).unwrap();
+    assert_eq!(first.drafts().unwrap()[0].sql, draft.sql);
+}
+
+#[test]
+fn process_exit_releases_recovery_ownership_and_restores_the_last_checkpoint() {
+    const FIXTURE: &str = "DB_WORKBENCH_RECOVERY_CHILD_FIXTURE";
+    if let Some(directory) = std::env::var_os(FIXTURE) {
+        let directory = std::path::PathBuf::from(directory);
+        let mut store = Store::open(directory.join("state.sqlite")).unwrap();
+        let (owner, _) = store.claim_recovery().unwrap();
+        store
+            .save_draft(&Draft {
+                tab_id: owner.new_tab_id(),
+                title: "Interrupted worksheet".into(),
+                sql: "SELECT '복구'".into(),
+                profile_id: None,
+                updated_at_unix: 0,
+            })
+            .unwrap();
+        std::fs::write(directory.join("ready"), b"ready").unwrap();
+        // The parent terminates this particular child after observing the checkpoint.
+        // Bound the lifetime even if the parent exits early.
+        std::thread::sleep(Duration::from_secs(30));
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let mut store = Store::open(directory.path().join("state.sqlite")).unwrap();
+    store
+        .save_preferences(&Preferences {
+            recovery_enabled: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "process_exit_releases_recovery_ownership_and_restores_the_last_checkpoint",
+        ])
+        .env(FIXTURE, directory.path())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !directory.path().join("ready").exists() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "recovery fixture exited before its checkpoint"
+        );
+        assert!(Instant::now() < deadline, "recovery checkpoint timed out");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let (_observer, during) = store.claim_recovery().unwrap();
+    assert!(during.is_empty());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let (_restarted, after) = store.claim_recovery().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].sql, "SELECT '복구'");
 }
