@@ -66,6 +66,8 @@ def prepare():
 def build():
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     command = ['cargo', '+1.100.0', 'test', '--locked', '-p', 'db-gpui', '--features', 'ui-integration-tests', '--test', 'native_workflow', '--no-run', '--message-format=json']
+    if os.environ.get("DB_WORKBENCH_GUI_RELEASE") == "1":
+        command.insert(3, "--release")
     process = subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     (EVIDENCE / 'build.jsonl').write_text(process.stdout, encoding='utf-8')
     (EVIDENCE / 'build.stderr.log').write_text(process.stderr, encoding='utf-8')

@@ -786,7 +786,8 @@ pub fn native_test_main() {
         if phase == "stability" {
             prepare_stability().expect("isolated stability fixtures");
         }
-        let background_stability = phase.starts_with("stability");
+        let background_stability = phase.starts_with("stability")
+            && std::env::var_os("DB_WORKBENCH_FIXTURE_FOREGROUND").is_none();
         // This test models active typing even while its window is occluded. App Nap
         // may otherwise suspend timers. Do not wake the display or prevent system sleep.
         #[cfg(target_os = "macos")]
