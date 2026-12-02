@@ -37,6 +37,7 @@ pub struct QueryTab {
     worker: Option<ConnectionWorker>,
     profile: Option<Profile>,
     state: jdbc::SessionState,
+    capabilities: jdbc::Capabilities,
     dirty: bool,
     draft_id: String,
     edited_at: Option<Instant>,
@@ -248,6 +249,7 @@ impl Workbench {
             worker: None,
             profile,
             state: jdbc::SessionState::default(),
+            capabilities: jdbc::Capabilities::default(),
             dirty: false,
             draft_id: format!(
                 "{}-{id}",
@@ -702,7 +704,7 @@ impl Workbench {
         } else {
             editor.selected_text().to_string()
         };
-        // The library repeats its canonical PostgreSQL single-statement guard.
+        // The library repeats its canonical dialect-specific single-statement guard.
         // Parsing is performed on the worker, never on the GUI thread.
         if sql.trim().is_empty() {
             self.message("Enter or select one SQL statement.", true, cx);
@@ -790,6 +792,23 @@ impl Workbench {
     }
 
     fn metadata(&mut self, target: MetadataTarget, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab() {
+            let support = match &target {
+                MetadataTarget::Catalogs => tab.capabilities.metadata_catalogs,
+                MetadataTarget::Schemas => tab.capabilities.metadata_schemas,
+                MetadataTarget::Tables(_) => tab.capabilities.metadata_tables,
+                MetadataTarget::Columns(_, _) => tab.capabilities.metadata_columns,
+                MetadataTarget::PrimaryKeys(_, _) => tab.capabilities.metadata_primary_keys,
+            };
+            if support == jdbc::Support::Unsupported {
+                self.message(
+                    "This JDBC driver reports this metadata operation as unsupported",
+                    true,
+                    cx,
+                );
+                return;
+            }
+        }
         let request = match &target {
             MetadataTarget::Catalogs => jdbc::MetadataRequest::Catalogs,
             MetadataTarget::Schemas => jdbc::MetadataRequest::Schemas {
@@ -938,7 +957,8 @@ impl Workbench {
                     tab.elapsed = started.elapsed();
                 }
                 match event.kind {
-                    core::EventKind::Connected { .. } => {
+                    core::EventKind::Connected { capabilities } => {
+                        tab.capabilities = capabilities;
                         tab.status = "Connected · independent session".into();
                         tab.error = false;
                     }
@@ -982,21 +1002,26 @@ impl Workbench {
                         }
                     }
                     core::EventKind::AutoCommitChanged => {
+                        tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Transaction mode updated".into();
                     }
                     core::EventKind::Committed => {
+                        tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Committed".into();
                     }
                     core::EventKind::RolledBack => {
+                        tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Rolled back".into();
                     }
                     core::EventKind::ResultClosed => {
+                        tab.metadata_result_id = None;
                         tab.result_id = None;
                     }
                     core::EventKind::Closed => {
+                        tab.metadata_result_id = None;
                         tab.worker = None;
                         tab.result_id = None;
                         tab.status = if event.state.transaction == jdbc::TransactionState::Unknown {
@@ -1006,6 +1031,7 @@ impl Workbench {
                         };
                     }
                     core::EventKind::Failed(error) => {
+                        tab.metadata_result_id = None;
                         tab.status = error.to_string();
                         tab.error = true;
                         tab.result_id = None;
@@ -2424,6 +2450,20 @@ impl Workbench {
         };
         let connected = tab.worker.is_some();
         let busy = tab.busy;
+        let c = &tab.capabilities;
+        let capabilities = format!(
+            "Transactions: {:?}\nCancellation: {:?}\nQuery timeout: {:?}\nCatalogs: {:?}\nSchemas: {:?}\nTables: {:?}\nColumns: {:?}\nPrimary keys: {:?}\nStreaming: {:?}\nVerified TLS: {:?}",
+            c.transactions,
+            c.cancellation,
+            c.query_timeout,
+            c.metadata_catalogs,
+            c.metadata_schemas,
+            c.metadata_tables,
+            c.metadata_columns,
+            c.metadata_primary_keys,
+            c.streaming,
+            c.tls_verified
+        );
         let tab_id = tab.id;
         let editor = tab.editor.clone();
         let grid = tab.grid.clone();
@@ -2494,6 +2534,7 @@ impl Workbench {
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(scope))
                 .child(Button::new("parameters-toggle").ghost().small().label(format!("Parameters ({parameter_count})")).on_click(cx.listener(|this, _, _, cx| { if let Some(tab) = this.active_tab_mut() { tab.show_parameters = !tab.show_parameters; } cx.notify(); })))
                 .child(div().flex_1())
+                .child(Button::new("session-capabilities").small().ghost().label("Capabilities").disabled(!connected).on_click(move |_, window, cx| { let text = capabilities.clone(); window.open_dialog(cx, move |dialog, _, _| dialog.title("Driver capabilities").child(div().text_sm().child("Supported / Unsupported / Unknown are driver reports, not a product compatibility certification.")).child(div().v_flex().gap_2().children(text.lines().map(|line| div().child(line.to_owned()))))); }))
                 .child(Button::new("transaction-mode").small().ghost().label(transaction_label).disabled(!connected || busy).on_click(cx.listener(|this, _, window, cx| this.toggle_auto_commit(window, cx))))
                 .child(Button::new("commit-query").small().label("Commit").disabled(!connected || busy || !manual).on_click(cx.listener(|this, _, _, cx| { this.submit_active(core::Command::Commit, "Committing…", cx); })))
                 .child(Button::new("rollback-query").small().label("Rollback").disabled(!connected || busy || !manual).on_click(cx.listener(|this, _, _, cx| { this.submit_active(core::Command::Rollback, "Rolling back…", cx); }))))
