@@ -59,6 +59,7 @@ pub struct QueryTab {
     has_result: bool,
     close_when_idle: bool,
     close_after_disconnect: bool,
+    close_revision: Option<u64>,
     catalogs: Vec<String>,
     selected_catalog: Option<String>,
     schemas: Vec<String>,
@@ -294,6 +295,7 @@ impl Workbench {
             has_result: false,
             close_when_idle: false,
             close_after_disconnect: false,
+            close_revision: None,
             catalogs: vec![],
             selected_catalog: None,
             schemas: vec![],
@@ -1223,6 +1225,15 @@ impl Workbench {
                 _ => {}
             }
         }
+        for tab in &mut self.tabs {
+            if tab.close_after_disconnect && tab.close_revision != Some(tab.recovery_revision) {
+                tab.close_after_disconnect = false;
+                tab.close_revision = None;
+                tab.status = "New SQL edits preserved; this tab stays open".into();
+                self.quitting = false;
+                changed = true;
+            }
+        }
         let closed: Vec<u64> = self
             .tabs
             .iter()
@@ -1818,6 +1829,7 @@ impl Workbench {
                 Ok(_) => {
                     tab.busy = true;
                     tab.close_after_disconnect = close_tab;
+                    tab.close_revision = close_tab.then_some(tab.recovery_revision);
                     tab.status = "Disconnecting…".into();
                 }
                 Err(error) => {
@@ -1856,6 +1868,7 @@ impl Workbench {
                     tab.busy = true;
                     tab.close_when_idle = true;
                     tab.close_after_disconnect = close_tab;
+                    tab.close_revision = close_tab.then_some(tab.recovery_revision);
                     tab.status = if commit {
                         "Committing…"
                     } else {

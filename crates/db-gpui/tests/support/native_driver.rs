@@ -573,13 +573,19 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         h.update(cx, |view, window, cx| {
             window.close_dialog(cx);
             let id = view.active_tab().unwrap().id;
-            view.resolve_and_close(id, false, false, cx);
+            view.resolve_and_close(id, false, true, cx);
+            let editor = view.active_tab().unwrap().editor.clone();
+            let length = editor.read(cx).value().encode_utf16().count();
+            let mut handler = ElementInputHandler::new(window.bounds(), editor);
+            handler.replace_text_in_range(Some(0..length), "SELECT 'typed while closing'", window, cx);
         })?;
         h.wait(cx, "rollback and disconnect", |view, _| {
-            view.active_tab()
+            view.tabs.is_empty() || view.active_tab()
                 .is_some_and(|tab| !tab.busy && tab.worker.is_none())
         })
         .await?;
+        require(h.update(cx, |view, _, cx| view.active_tab().is_some_and(|tab| tab.dirty && tab.editor.read(cx).value().as_ref() == "SELECT 'typed while closing'"))?, "New SQL typed during async close was discarded")?;
+        println!("PASS SQL typed during asynchronous close remains in an open disconnected tab");
         h.action(cx, Connect).await?;
         h.wait(cx, "reconnect", |view, _| {
             view.active_tab()
@@ -681,25 +687,35 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         )?;
         h.update(cx, |_, window, cx| window.close_dialog(cx))?;
         println!("PASS pending SQL saves, close protection and external-file conflict dialog");
-        let starting_revision = h.update(cx, |view, _, _| {
-            view.active_tab().unwrap().persisted_revision
-        })?;
+        h.wait(cx, "previous recovery settled", |view, _| !view.recovery_busy && view.active_tab().is_some_and(|tab| tab.persisted_revision == tab.recovery_revision && tab.checkpoint_pending_since.is_none())).await?;
+        let draft_id = h.update(cx, |view, _, _| view.active_tab().unwrap().draft_id.clone())?;
+        let marker = format!("continuous_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
         let started = Instant::now();
+        let mut last_input = started;
+        let mut max_input_gap = Duration::ZERO;
         let mut input_count = 0;
-        while started.elapsed() < Duration::from_millis(6500) {
+        let mut disk_checkpoint = None;
+        let mut request_observed = None;
+        let mut max_pending_age = Duration::ZERO;
+        while started.elapsed() < Duration::from_secs(15) && disk_checkpoint.is_none() {
             input_count += 1;
-            h.edit_sql(cx, &format!("SELECT {input_count} AS continuous_typing"))?;
-            cx.background_executor()
-                .timer(Duration::from_millis(200))
-                .await;
+            max_input_gap = max_input_gap.max(last_input.elapsed());
+            h.edit_sql(cx, &format!("SELECT {input_count} AS {marker}"))?;
+            last_input = Instant::now();
+            let (busy, age) = h.update(cx, |view, _, _| (view.recovery_busy, view.active_tab().unwrap().checkpoint_pending_since.map(|at| at.elapsed())))?;
+            if busy { request_observed.get_or_insert(started.elapsed()); }
+            if let Some(age) = age { max_pending_age = max_pending_age.max(age); }
+            let drafts = cx.background_spawn(async { Store::open_default()?.drafts() }).await.map_err(|e| e.to_string())?;
+            if drafts.iter().any(|draft| draft.tab_id == draft_id && draft.sql.contains(&marker)) {
+                disk_checkpoint = Some(started.elapsed());
+            }
+            cx.background_executor().timer(Duration::from_millis(200)).await;
         }
-        require(
-            h.update(cx, |view, _, _| {
-                view.active_tab().unwrap().persisted_revision > starting_revision
-            })?,
-            "Continuous input starved recovery beyond the maximum checkpoint age",
-        )?;
-        println!("PASS continuous input checkpoints before any one-second idle period");
+        println!("MEASURE continuous checkpoint: disk={disk_checkpoint:?}, request_observed={request_observed:?}, max_input_gap={max_input_gap:?}, max_pending_age={max_pending_age:?}, inputs={input_count}");
+        require(disk_checkpoint.is_some(), "No current-run continuous-input SQL checkpoint reached disk within the observation window")?;
+        require(max_input_gap < Duration::from_secs(1), "Host event-loop stalls introduced an idle interval; continuous-input acceptance is inconclusive")?;
+        require(max_pending_age < Duration::from_secs(6), "Responsive event loop exceeded the five-second recovery scheduling contract")?;
+        println!("PASS current-run continuous SQL reached disk before any one-second input idle interval");
         h.edit_sql(cx, RECOVERY_SQL)?;
         h.wait(cx, "recovery persisted", |view, _| {
             view.active_tab().is_some_and(|tab| {

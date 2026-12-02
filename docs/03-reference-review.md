@@ -195,3 +195,5 @@ T-25에서 DataGrip을 참고한 실행 키·세션 격리와 Postico에서 참�
 T-21의 두 앱 동시 저장을 원래 충돌 대화상자, 파일 권한 보존 및 수정된 SQL을 열린 탭에 유지하는 요구와 대조했다. Windows는 파일 끝을 넘는 범위에 비차단 잠금을 둘 수 있다. 프로세스 또는 핸들 종료 시 OS가 이를 회수한다. [Microsoft File Locking](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfile)
 
 단계1→2→3 복구 재검토: 이 수정은 새 UX가 아니라 기존 미저장 SQL 보존 및 트랜잭션 확인 요구의 불합치를 바로잡는다. DataGrip형 분리된 SQL/트랜잭션 확인에서 후속 취소는 전체 탭 닫기의 취소이므로 복구 원문도 보존해야 한다. 실제 SQLite 회귀 fixture는 수정 전 초안 삭제 FAIL을 재현했다.
+
+SQL/세션 비동기 상태 정합성 재검토: DataGrip형 독립 편집·세션 작업은 종료 중 새 SQL 편집도 허용하므로, 이전 닫기 승인으로 미래 입력을 폐기해서는 안 된다. 단계1의 보존 기준과 단계2의 승인 revision 규칙으로 요구 무결성을 보완했고 기존 기능 범위를 유지한다.
