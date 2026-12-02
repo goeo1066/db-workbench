@@ -94,17 +94,22 @@ impl ConnectionForm {
         profile.query_timeout_secs = self.query_timeout.read(cx).value().parse().map_err(|_| {
             CoreError::Validation("Query timeout must be a whole number of seconds".into())
         })?;
-        profile.public_properties.insert(
-            "sslmode".into(),
-            self.tls.read(cx).value().trim().to_owned(),
-        );
-        let certificate = self.root_cert.read(cx).value();
-        if certificate.trim().is_empty() {
-            profile.public_properties.remove("sslrootcert");
+        if profile.dialect() == db_core::jdbc::SqlDialect::PostgreSql {
+            profile.public_properties.insert(
+                "sslmode".into(),
+                self.tls.read(cx).value().trim().to_owned(),
+            );
+            let certificate = self.root_cert.read(cx).value();
+            if certificate.trim().is_empty() {
+                profile.public_properties.remove("sslrootcert");
+            } else {
+                profile
+                    .public_properties
+                    .insert("sslrootcert".into(), certificate.trim().to_owned());
+            }
         } else {
-            profile
-                .public_properties
-                .insert("sslrootcert".into(), certificate.trim().to_owned());
+            profile.public_properties.remove("sslmode");
+            profile.public_properties.remove("sslrootcert");
         }
         let jar_paths = self
             .jars

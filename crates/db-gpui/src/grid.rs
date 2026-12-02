@@ -128,3 +128,54 @@ impl TableDelegate for ResultGrid {
             .child("No rows in this result")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{DbColumn, ResultGrid, TableSelection, Value};
+    use db_core::jdbc::Page;
+    fn grid(rows: Vec<Vec<Value>>) -> ResultGrid {
+        let column = DbColumn {
+            ordinal: 1,
+            name: "value".into(),
+            label: "value".into(),
+            jdbc_type: 12,
+            type_name: "text".into(),
+            nullable: Some(true),
+            precision: 0,
+            scale: 0,
+        };
+        let mut grid = ResultGrid::new(vec![column], 10, 4 * 1024 * 1024);
+        grid.buffer
+            .append(Page {
+                rows,
+                has_more: false,
+                limit_reached: false,
+                rows_read: 0,
+            })
+            .unwrap();
+        grid
+    }
+    #[test]
+    fn clipboard_preserves_exact_values_and_rejects_stale_selection() {
+        let grid = grid(vec![
+            vec![Value::Int64(9007199254740993)],
+            vec![Value::Null],
+        ]);
+        assert_eq!(
+            db_core::copy_tsv(&grid.selected_values(TableSelection::Column(0)).unwrap()),
+            "9007199254740993\n\\N"
+        );
+        assert!(grid.selected_values(TableSelection::Cell(99, 0)).is_err());
+        assert!(grid.selected_values(TableSelection::None).is_err());
+    }
+    #[test]
+    fn clipboard_budget_blocks_combined_selection_without_losing_source() {
+        let grid = grid(vec![
+            vec![Value::Text("a".repeat(600_000))],
+            vec![Value::Text("b".repeat(600_000))],
+        ]);
+        assert!(grid.selected_values(TableSelection::Column(0)).is_err());
+        assert!(grid.selected_values(TableSelection::Cell(0, 0)).is_ok());
+        assert_eq!(grid.buffer.rows().len(), 2);
+    }
+}

@@ -16,7 +16,7 @@ use gpui_kit::{
         input::{Editor, EditorState, Input, InputEvent, InputState, Textarea},
         resizable::{h_resizable, resizable_panel, v_resizable},
         select::Select,
-        table::{DataTable, TableState},
+        table::{DataTable, TableSelection, TableState},
     },
     prelude::FluentBuilder,
     *,
@@ -41,7 +41,9 @@ pub struct QueryTab {
     draft_id: String,
     edited_at: Option<Instant>,
     recovery_revision: u64,
-    recovered_revision: u64,
+    attempted_revision: u64,
+    persisted_revision: u64,
+    recovery_failed: bool,
     path: Option<PathBuf>,
     status: String,
     error: bool,
@@ -256,7 +258,9 @@ impl Workbench {
             ),
             edited_at: None,
             recovery_revision: 0,
-            recovered_revision: 0,
+            attempted_revision: 0,
+            persisted_revision: 0,
+            recovery_failed: false,
             path: None,
             status: "Not connected".into(),
             error: false,
@@ -334,6 +338,10 @@ impl Workbench {
             Profile::default()
         };
         self.form = Some(ConnectionForm::new(profile, window, cx));
+        if let Some(form) = &self.form {
+            cx.subscribe(&form.url, |_, _, _: &InputEvent, cx| cx.notify())
+                .detach();
+        }
         self.settings = None;
         self.show_commands = false;
         self.form
@@ -472,11 +480,15 @@ impl Workbench {
         if tab.worker.is_some() || tab.busy {
             return;
         }
-        let Some(profile) = self.selected_profile().or_else(|| tab.profile.clone()) else {
+        let Some(profile) = tab.profile.clone().or_else(|| self.selected_profile()) else {
             self.open_connection_form(false, window, cx);
             return;
         };
         let id = tab.id;
+        if profile.dialect() == jdbc::SqlDialect::SQLite {
+            self.prepare_connection(id, profile, Credentials::new(String::new()), false, cx);
+            return;
+        }
         let password = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
@@ -530,7 +542,7 @@ impl Workbench {
                 .background_spawn(async move {
                     let runtime = RuntimePaths::discover()?.config();
                     let mut warning = None;
-                    let credentials = if entered.expose().is_empty() {
+                    let credentials = if profile.dialect() == jdbc::SqlDialect::SQLite { entered } else if entered.expose().is_empty() {
                         cache
                             .lock()
                             .map_err(|_| core::CoreError::SecretStore)?
@@ -790,7 +802,7 @@ impl Workbench {
                 catalog: self
                     .active_tab()
                     .and_then(|tab| tab.selected_catalog.clone()),
-                schema_pattern: Some(core::metadata_exact_pattern(schema)),
+                schema_pattern: (!schema.is_empty()).then(|| core::metadata_exact_pattern(schema)),
                 table_pattern: None,
                 types: vec!["TABLE".into(), "VIEW".into()],
             },
@@ -798,7 +810,7 @@ impl Workbench {
                 catalog: self
                     .active_tab()
                     .and_then(|tab| tab.selected_catalog.clone()),
-                schema_pattern: Some(core::metadata_exact_pattern(schema)),
+                schema_pattern: (!schema.is_empty()).then(|| core::metadata_exact_pattern(schema)),
                 table_pattern: Some(core::metadata_exact_pattern(table)),
                 column_pattern: None,
             },
@@ -836,7 +848,7 @@ impl Workbench {
                 .iter()
                 .find(|tab| {
                     tab.dirty
-                        && tab.recovery_revision != tab.recovered_revision
+                        && tab.recovery_revision != tab.attempted_revision
                         && tab
                             .edited_at
                             .is_some_and(|at| at.elapsed() >= Duration::from_secs(1))
@@ -873,7 +885,9 @@ impl Workbench {
                 this.recovery_busy = false;
                 if let Some((id, revision)) = revision && let Some(tab) = this.tab_mut(id) {
                     // Failed writes are retried after the next edit, avoiding a tight failure loop.
-                    tab.recovered_revision = revision;
+                    tab.attempted_revision = revision;
+                    tab.recovery_failed = result.is_err();
+                    if result.is_ok() { tab.persisted_revision = revision; }
                 }
                 if let Err(error) = result { this.message(format!("Recovery write failed: {error}. Save SQL explicitly; your tab remains open."), true, cx); }
                 cx.notify();
@@ -1345,6 +1359,45 @@ impl Workbench {
         .detach();
     }
 
+    fn inspect_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let table = tab.grid.read(cx);
+        let TableSelection::Cell(row, col) = table.selection() else {
+            self.message(
+                "Select one result cell to inspect its full delivered value",
+                false,
+                cx,
+            );
+            return;
+        };
+        let Some(value) = table
+            .delegate()
+            .buffer
+            .rows()
+            .get(row)
+            .and_then(|row| row.get(col))
+            .cloned()
+        else {
+            return;
+        };
+        let title = table
+            .delegate()
+            .buffer
+            .columns()
+            .get(col)
+            .map(|col| format!("{} · {}", col.label, col.type_name))
+            .unwrap_or_else(|| "Cell value".into());
+        cx.spawn_in(window, async move |this, cx| {
+            let text = cx.background_spawn(async move { core::value_text(&value) }).await;
+            let _ = this.update_in(cx, |_, window, cx| {
+                let editor = cx.new(|cx| EditorState::new(window, cx).default_value(text).searchable(true));
+                window.open_dialog(cx, move |dialog, _, _| dialog.title(title.clone()).w(px(760.)).child(div().v_flex().gap_3().child(div().text_sm().child("Read-only delivered value. The worker rejects cells over its configured limit; no hidden server fetch occurs." )).child(Editor::new(&editor).readonly(true).h(px(400.)).aria_label("Read-only full cell value"))));
+            });
+        }).detach();
+    }
+
     fn open_sql(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -1462,7 +1515,7 @@ impl Workbench {
                         unchanged = tab.editor.read(cx).value().as_ref() == saved_text;
                         tab.dirty = !unchanged;
                         if unchanged {
-                            tab.recovered_revision = tab.recovery_revision;
+                            tab.attempted_revision = tab.recovery_revision;
                         }
                         tab.path = Some(path.clone());
                         tab.title = path
@@ -1748,6 +1801,9 @@ impl Workbench {
                 this.storage_busy = false;
                 match result {
                     Ok(()) => {
+                        if next.recovery_enabled && !this.preferences.recovery_enabled {
+                            for tab in &mut this.tabs { if tab.dirty { tab.recovery_revision += 1; tab.edited_at = Some(Instant::now()); } }
+                        }
                         this.preferences = next;
                         this.keybindings = saved_keys;
                         this.apply_theme(window, cx);
@@ -1912,7 +1968,13 @@ impl Workbench {
                             })),
                     ),
             )
-            .child(div().px_3().pb_3().child(Input::new(&self.search).small()))
+            .child(
+                div().px_3().pb_3().child(
+                    Input::new(&self.search)
+                        .aria_label("Filter connections")
+                        .small(),
+                ),
+            )
             .child(
                 div()
                     .id("connection-list")
@@ -1932,6 +1994,13 @@ impl Workbench {
                             .hover(|el| el.bg(cx.theme().accent.opacity(0.6)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.selected_profile = Some(id.clone());
+                                let selected = this.selected_profile();
+                                if let Some(tab) = this.active_tab_mut()
+                                    && tab.worker.is_none()
+                                    && !tab.busy
+                                {
+                                    tab.profile = selected;
+                                }
                                 cx.notify();
                             }))
                             .child(div().text_sm().font_medium().child(name.clone()))
@@ -2002,7 +2071,18 @@ impl Workbench {
                             .tooltip("Load / refresh schemas for this tab")
                             .disabled(!connected)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.metadata(MetadataTarget::Schemas, cx)
+                                this.metadata(
+                                    if this
+                                        .active_tab()
+                                        .and_then(|tab| tab.profile.as_ref())
+                                        .is_some_and(|p| p.dialect() == jdbc::SqlDialect::SQLite)
+                                    {
+                                        MetadataTarget::Tables(String::new())
+                                    } else {
+                                        MetadataTarget::Schemas
+                                    },
+                                    cx,
+                                )
                             })),
                     ),
             )
@@ -2012,7 +2092,11 @@ impl Workbench {
                     .py_2()
                     .v_flex()
                     .gap_2()
-                    .child(Input::new(&self.object_search).small())
+                    .child(
+                        Input::new(&self.object_search)
+                            .aria_label("Filter loaded objects")
+                            .small(),
+                    )
                     .child(
                         div()
                             .flex()
@@ -2123,10 +2207,22 @@ impl Workbench {
                                     .justify_start()
                                     .disabled(!connected)
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        match core::table_preview_sql(&schema, &table, 200) {
+                                        match core::preview_sql(
+                                            this.active_tab()
+                                                .and_then(|tab| tab.profile.as_ref())
+                                                .map(Profile::dialect)
+                                                .unwrap_or(jdbc::SqlDialect::Generic),
+                                            (!schema.is_empty()).then_some(schema.as_str()),
+                                            &table,
+                                            200,
+                                        ) {
                                             Ok(sql) => {
+                                                let source_profile = this
+                                                    .active_tab()
+                                                    .and_then(|tab| tab.profile.clone());
                                                 this.new_tab(window, cx);
                                                 if let Some(tab) = this.active_tab_mut() {
+                                                    tab.profile = source_profile;
                                                     tab.editor.update(cx, |editor, cx| {
                                                         editor.set_value(sql, window, cx)
                                                     });
@@ -2212,7 +2308,7 @@ impl Workbench {
                     .text_color(cx.theme().muted_foreground)
                     .child(label.to_owned()),
             )
-            .child(Input::new(&input))
+            .child(Input::new(&input).aria_label(label.to_owned()))
             .into_any_element()
     }
     fn render_connection_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -2230,10 +2326,13 @@ impl Workbench {
         let timeout = form.connect_timeout.clone();
         let query_timeout = form.query_timeout.clone();
         let policy = form.secret_policy;
+        let postgres = form.url.read(cx).value().starts_with("jdbc:postgresql:");
         div().id("connection-form-scroll").size_full().overflow_y_scroll().p_8()
             .child(div().max_w(px(800.)).mx_auto().v_flex().gap_5()
                 .child(div().flex().items_center().justify_between().child(div().v_flex().gap_1().child(div().text_2xl().font_semibold().child("Connection settings")).child(div().text_sm().text_color(cx.theme().muted_foreground).child("JDBC driver · An isolated session for each SQL tab")))
                     .child(Button::new("close-form").ghost().label("Close").disabled(self.storage_busy).on_click(cx.listener(|this, _, _, cx| { this.form = None; cx.notify(); }))))
+                .child(div().flex().gap_2().children([("PostgreSQL", "jdbc:postgresql://localhost:5432/database", "org.postgresql.Driver"), ("SQLite", "jdbc:sqlite:/absolute/path/database.sqlite", "org.sqlite.JDBC"), ("Oracle", "jdbc:oracle:thin:@//host:1521/service", "oracle.jdbc.OracleDriver")].into_iter().enumerate().map(|(index, (label, url, class))| Button::new(("db-preset", index)).small().label(label).on_click(cx.listener(move |this, _, window, cx| { if let Some(form) = &mut this.form { form.url.update(cx, |field, cx| field.set_value(url, window, cx)); form.class.update(cx, |field, cx| field.set_value(class, window, cx)); form.password.update(cx, |field, cx| field.set_value("", window, cx)); } cx.notify(); })))))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Driver examples do not imply verified compatibility. Register the matching trusted JAR. SQLite has no network password; Oracle TCPS uses its own JDBC URL."))
                 .child(Self::field("Connection name", name, cx))
                 .child(Self::field("JDBC URL · credentials must use their own fields", url, cx))
                 .child(div().flex().gap_4().child(Self::field("User", user, cx)).child(Self::field("Password", password, cx)))
@@ -2241,10 +2340,10 @@ impl Workbench {
                     .child(div().flex().gap_2().children([(SecretPolicy::Never, "Never"), (SecretPolicy::UntilExit, "Until app exit"), (SecretPolicy::OsStore, "OS secure store")].into_iter().enumerate().map(|(index, (value, label))| Button::new(("secret-policy", index)).small().label(label).selected(policy == value).on_click(cx.listener(move |this, _, _, cx| { if let Some(form) = &mut this.form { form.secret_policy = value; } cx.notify(); }))))))
                 .child(div().border_t_1().border_color(cx.theme().border).pt_5().v_flex().gap_2()
                     .child(div().flex().justify_between().items_center().child(div().text_sm().font_medium().child("JDBC driver JARs")).child(Button::new("browse-jars").small().label("Choose files…").on_click(cx.listener(|this, _, window, cx| this.browse_jars(window, cx)))))
-                    .child(Textarea::new(&jars))
+                    .child(Textarea::new(&jars).aria_label("JDBC driver JAR paths"))
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child("JARs are executable code. Register trusted files; their SHA-256 is verified before connecting.")))
                 .child(Self::field("Driver class", class, cx))
-                .child(div().flex().gap_4().child(Self::field("TLS mode · verify-full is recommended", tls, cx)).child(Self::field("CA certificate path (optional)", root_cert, cx)))
+                .when(postgres, |el| el.child(div().flex().gap_4().child(Self::field("TLS mode · verify-full is recommended", tls, cx)).child(Self::field("CA certificate path (optional)", root_cert, cx))))
                 .child(div().flex().gap_4().child(Self::field("Connection timeout (seconds)", timeout, cx)).child(Self::field("Query timeout (seconds; 0 disables JDBC timer)", query_timeout, cx)))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Only general settings are saved in SQLite. Passwords use the selected policy; they are never stored in the profile."))
                 .child(div().flex().justify_end().gap_2()
@@ -2285,7 +2384,7 @@ impl Workbench {
         div().id("commands-scroll").size_full().overflow_y_scroll().p_8().child(div().max_w(px(800.)).mx_auto().v_flex().gap_4()
             .child(div().flex().items_center().justify_between().child(div().text_2xl().font_semibold().child("Find action"))
                 .child(Button::new("commands-close").ghost().label("Close").on_click(cx.listener(|this, _, _, cx| { this.show_commands = false; cx.notify(); }))))
-            .child(Input::new(&self.command_search))
+            .child(Input::new(&self.command_search).aria_label("Find an action"))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child("DataGrip-inspired shortcuts · Editor find: Cmd/Ctrl+F · Undo: Cmd/Ctrl+Z"))
             .children(crate::actions::registry().into_iter().enumerate().filter(|(_, entry)| entry.name.to_lowercase().contains(&filter)).map(|(index, entry)| {
                 let action = entry.action;
@@ -2336,7 +2435,11 @@ impl Workbench {
                     "{} / {} · TLS {} · session {}",
                     profile.name,
                     profile.username,
-                    profile.ssl_mode(),
+                    match profile.dialect() {
+                        jdbc::SqlDialect::PostgreSql => profile.ssl_mode(),
+                        jdbc::SqlDialect::SQLite => "local file".into(),
+                        _ => "driver-specific".into(),
+                    },
                     tab.id
                 )
             })
@@ -2378,7 +2481,7 @@ impl Workbench {
             .map(|p| (p.kind.clone(), p.value.clone()))
             .collect::<Vec<_>>();
         div().v_flex().size_full()
-            .when(tab.dirty, |el| el.child(div().px_4().py_1().flex().items_center().justify_between().bg(cx.theme().muted).child(div().text_xs().child(if self.preferences.recovery_enabled { "SQL recovery enabled · Local plaintext drafts · 7-day retention" } else { "Unsaved SQL is in memory only · Enable crash recovery in Settings" })).child(Button::new("recovery-settings").ghost().xsmall().label("Recovery settings").on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))))))
+            .when(tab.dirty, |el| el.child(div().px_4().py_1().flex().items_center().justify_between().bg(cx.theme().muted).child(div().text_xs().child(if !self.preferences.recovery_enabled { "Unsaved SQL is in memory only · Enable crash recovery in Settings" } else if tab.recovery_failed { "Recovery write failed · Save this SQL file explicitly" } else if tab.persisted_revision == tab.recovery_revision { "Recovery draft saved locally in plaintext · 7-day retention" } else { "Recovery enabled · Waiting for draft save" })).child(Button::new("recovery-settings").ghost().xsmall().label("Recovery settings").on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))))))
             .child(div().h_11().px_4().flex().items_center().justify_between().border_b_1().border_color(cx.theme().border)
                 .child(div().flex().items_center().gap_2().child(div().size_2().rounded_full().bg(if connected { cx.theme().primary } else { cx.theme().muted_foreground })).child(div().text_sm().font_medium().child(profile_label)))
                 .child(if connected {
@@ -2403,12 +2506,13 @@ impl Workbench {
                     .child(Input::new(&value).small().flex_1())
                     .child(Button::new(("remove-parameter", index)).ghost().xsmall().label("Remove").disabled(busy).on_click(cx.listener(move |this, _, _, cx| { if let Some(tab) = this.active_tab_mut() && index < tab.parameters.len() { tab.parameters.remove(index); } cx.notify(); })))))))
             .child(div().flex_1().min_h_0().child(v_resizable("query-panes")
-                .child(resizable_panel().size(px(300.)).size_range(px(140.)..px(1200.)).child(Editor::new(&editor).size_full().text_size(px(self.preferences.editor_font_size))))
+                .child(resizable_panel().size(px(300.)).size_range(px(140.)..px(1200.)).child(Editor::new(&editor).aria_label("SQL editor").size_full().text_size(px(self.preferences.editor_font_size))))
                 .child(resizable_panel().child(div().v_flex().size_full()
                     .child(div().h_10().px_4().flex().items_center().gap_3().border_b_1().border_color(cx.theme().border).bg(cx.theme().muted.opacity(0.22))
                         .child(div().text_sm().font_semibold().child("Results"))
                         .child(div().text_xs().text_color(cx.theme().muted_foreground).child("READ ONLY"))
                         .child(div().flex_1())
+                        .child(Button::new("inspect-cell").xsmall().ghost().label("Inspect cell").disabled(rows == 0).on_click(cx.listener(|this, _, window, cx| this.inspect_cell(window, cx))))
                         .child(Button::new("copy-result").xsmall().ghost().label("Copy selection").disabled(rows == 0).on_click(cx.listener(|this, _, _, cx| this.copy_result(cx))))
                         .child(Button::new("fetch-next").xsmall().label("Next page").disabled(!can_fetch).on_click(cx.listener(|this, _, _, cx| this.fetch_next(cx)))))
                     .child(div().flex_1().min_h_0().when(has_result, |el| el.child(DataTable::new(&grid))).when(!has_result, |el| el.child(div().size_full().v_flex().gap_2().items_center().justify_center().text_color(cx.theme().muted_foreground).child(div().text_lg().child("Your query results appear here")).child(div().text_sm().child("Exact values · Bounded pages · Independent sessions")))))

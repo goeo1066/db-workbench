@@ -93,3 +93,18 @@ result model; display strings are only bounded previews.
    reader and high-contrast coverage. No desktop acceptance is inferred from core
    tests or synthetic rendering. The user asked that precision performance testing
    follow functional connection/results/metadata checks.
+
+
+### Iteration 2 follow-up
+
+Merged core dialect profiles and preview API. PG/SQLite/Oracle examples now fill
+URL/class explicitly; PG TLS controls are hidden and omitted for other engines.
+SQLite skips the password dialog and loads schema-less tables on Refresh. Preview
+uses the originating profile and a new dirty tab. Connect prioritizes the tab's
+profile so restoring a draft does not silently redirect it to the first sidebar
+profile. A full-cell inspector displays only the delivered bounded value in a
+read-only searchable editor. Input/editor ARIA labels were added; this does not
+resolve the recorded native accessibility verification gap. Recovery banners now
+distinguish pending/saved/failed writes, and enabling recovery after prior disable
+reschedules existing dirty buffers. These are source/build changes awaiting native
+acceptance, not a claim that the entire desktop workflow is verified.
