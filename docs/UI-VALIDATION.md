@@ -230,3 +230,9 @@ A further regression covers the configured Cmd+Enter/Ctrl+Enter chord through na
 GPUI keydown/up dispatch (instead of directly dispatching ExecuteQuery). Theme writes
 are serialized with Settings: an old full Preferences snapshot must not overwrite a
 new recovery policy. This protects more than the visible color setting.
+
+### T-23 — virtual grid and delivered-value coverage
+
+The staged plan in 01→02→03 adds a real SQLite fixture with 80 columns and 1,300 rows, a 1,000-row UI limit, focus traversal, keyboard and scroll dispatch, NULL/empty/long values, and a readonly inspector. Local native execution observed visible ranges `rows 0..17, columns 0..9` becoming `rows 900..917, columns 64..74` with selected cell `(901, 71)`. The cap closed the cursor and rejected additional fetch. Normal mouse dispatch selected the long-value cell and row header; the focused readonly inspector retained all 12,000 delivered characters after an edit attempt. This verifies the display model and native event path, not pixel contrast or physical input latency.
+
+Clipboard cell/row assertions and own-process window captures are restricted to genuine GitHub-hosted runner environment markers. Local runs print `NOT_RUN` and neither read nor write the user clipboard or capture the desktop. Captures are test-only subprocess helpers: they identify exactly one visible window belonging to the native fixture PID; no desktop/other-process fallback exists. Light/dark PNGs, when available, are `CAPTURED_UNREVIEWED` until visually inspected; permission/GPU/window-server failures are recorded as `UNAVAILABLE` independently from functional test results.

@@ -177,3 +177,13 @@ T-22의 연속 한글/emoji 입력 시험에서 자동 줄바꿈의 CoreText 폭
 DataGrip의 별도 SQL 파일을 편집하고 저장하는 흐름을 유지한다. 디스크에서 미리 발생한 변경은 충돌로 표시한다. Windows의 기존 파일 교체에는 원래 DACL을 보존하는 플랫폼 API를 사용한다. [DataGrip 파일 관리](https://www.jetbrains.com/help/datagrip/working-with-source-code.html) · [Windows 파일 교체 규약](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)
 
 DataGrip의 콘솔별 세션 문맥과 SQL Developer의 명시적 롤백을 T-24에서 교차 검증한다. 두 워크시트는 각기 다른 PostgreSQL 연결이고 취소·거래 종료는 해당 탭 하나에 적용된다. [DataGrip 쿼리 콘솔](https://www.jetbrains.com/help/datagrip/query-console.html)
+
+### T-23 참고 및 정합성 재검토 — 단계 3
+
+[DataGrip Data editor and viewer](https://www.jetbrains.com/help/datagrip/data-editor-and-viewer.html)는 결과 표와 별도 cell value editor를 함께 설명한다. 이 참고점을 readonly bounded grid와 delivered-value Inspector에 대응하며, DB Workbench가 데이터 편집/정렬/필터 전체를 제공한다는 의미로 확대하지 않는다. [DBeaver Data Editor](https://dbeaver.com/docs/dbeaver/Data-Editor/)와 기존 R-DB-01의 페이지 탐색 참고는 loaded rows·다음 페이지·cap 표시 시험에 대응한다. Postico의 간결한 작업 공간 원칙은 별도 숨겨진 fetch 없이 읽기용 inspector를 여는 흐름에 유지한다.
+
+01 T-23의 원문 요구 매핑→02의 실DB fixture/포커스/선택/가상화/clip 한도→기존 T-07/13/14/17 및 안전한 로컬 저장·데이터 제한 순서로 재검토했다. T-22 장시간 시험과 번호를 분리했고, 실제 OS 후보창·물리 마우스·정밀 성능을 이 자동화 합격으로 대체하지 않는다. hosted clipboard만 변경하고 로컬 clipboard는 전혀 접근하지 않는 제한은 기존 복사 기능 자체의 변경이 아니라 시험 실행 정책이다. 단계4에서 공용 GPUI event/selection API와 실제 JDBC 경로를 우선하여 추가한다.
+
+T-23 own-window 캡처는 참고 제품 기능을 모방하는 것이 아니라 미검증 픽셀 증거를 분리하기 위한 시험 보완이다. 01의 PID 한정/hosted 전용 정책→02 OS별 창 지정 capture→기존 실제 OS 입력 미검증 경계를 재대조했다. 캡처 실패 시 전체 화면으로 우회하지 않는다.
+
+시각 검수 수정의 단계 1→2→3 대조: DataGrip의 현재 데이터소스 문맥과 Postico의 간결한 연결 탐색 원칙에 맞춰 고정 PostgreSQL 표시를 실제 탭 프로필 설명으로 교정했다. 새 기능 범위를 늘리지 않고 연결 오인과 빈 상태 혼동을 제거한다.

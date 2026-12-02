@@ -16,6 +16,8 @@ mod app {
     include!("support/native_driver.rs");
     include!("support/stability.rs");
     include!("support/postgres.rs");
+
+    include!("support/grid_driver.rs");
 }
 fn main() {
     app::native_test_main();
