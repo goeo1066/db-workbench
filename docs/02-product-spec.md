@@ -20,7 +20,7 @@ DB Workbench는 JDBC 기반의 로컬 데스크톱 SQL 작업 공간이다. 숙�
 | ADR-008 | GPUI는 P2 시제품 후보 | 한글·그리드·접근성·양 OS 실측 필요 | T-13/T-15 실패 시 대안 ADR |
 | ADR-009 | 초기 실행은 단일 문장/명시적 선택 | 미검증 SQL 스크립트 분리 실행 방지 | T-04 |
 | ADR-010 | 읽기 전용 결과와 bounded fetch | 초기 데이터 변경·메모리 위험을 제한 | T-05/T-07 |
-| ADR-011 | PostgreSQL 먼저, Oracle 후속 게이트 | 실제 검증 조합만 지원 | T-01/T-19 |
+| ADR-011 | PostgreSQL/Oracle/SQLite의 개별 호환성 게이트 | 실제 검증 조합만 지원 | T-01/T-19 |
 | ADR-012 | SQL 기록 기본 off, 초안 복구 opt-in | SQL 자체에 비밀·개인정보가 있을 수 있음 | T-12 |
 | ADR-013 | 비밀 참조를 profile ID와 connection identity에 결합 | endpoint/user/driver 변경 시 다른 DB로 비밀 자동 전송 방지 | T-03/T-11 |
 | ADR-014 | PostgreSQL TLS 기본 verify-full, 완화는 명시 동작 | 암호화뿐 아니라 서버 신원 검증을 기본 제공 | T-16 |
@@ -107,8 +107,8 @@ macOS ARM64와 Windows x64는 모두 대상이다. 지원 최소 OS·Java 배포
 초기 실행 규칙:
 
 1. 선택이 있으면 해당 UTF-8 범위를 강조하고 하나의 명령으로 실행한다.
-2. 선택이 없으면 문서 전체를 실행 대상으로 한다. 선택/전체 어느 경우든 PostgreSQL dialect parser로 전체 입력을 parse하여 정확히 한 문장인 경우만 허용한다.
-3. 드라이버가 여러 SQL을 받아 실행할 수 있으므로 앱 코어는 라이브러리가 공개한 단일 문장 검증 helper를 사용한다. 라이브러리 역시 모든 execute 진입에서 같은 PostgreSQL parser 정책을 강제한다. parse 실패 또는 여러 문장 검출은 명확히 거부하며 사용자 확인으로 우회하지 않는다. 이는 메인 리뷰에서 동결한 새 고수준 라이브러리 계약이며 기존 연구용 JDBC trait의 호환성을 변경한 것으로 표시하지 않는다.
+2. 선택이 없으면 문서 전체를 실행 대상으로 한다. 선택/전체 어느 경우든 연결 dialect의 library guard로 전체 입력을 검증하여 정확히 한 문장인 경우만 허용한다.
+3. 드라이버가 여러 SQL을 받아 실행할 수 있으므로 앱 코어는 라이브러리가 공개한 단일 문장 검증 helper를 사용한다. 라이브러리 역시 모든 execute 진입에서 같은 dialect별 single-statement 정책을 강제한다. parse 실패 또는 여러 문장 검출은 명확히 거부하며 사용자 확인으로 우회하지 않는다. 이는 메인 리뷰에서 동결한 새 고수준 라이브러리 계약이며 기존 연구용 JDBC trait의 호환성을 변경한 것으로 표시하지 않는다.
 4. 문자열, 주석, PostgreSQL dollar quote, Oracle PL/SQL 블록 안의 세미콜론을 단순 분리하지 않는다.
 5. 초기에는 파라미터 바인딩 API가 코어에 존재하고 UI 입력 방식은 명시 placeholder 지원 범위를 표시한다. 문자열 치환으로 SQL 값을 조립하지 않는다.
 6. 실행 중에도 편집은 가능하다. job에는 실행 당시 SQL snapshot의 식별자와 범위를 보관하고 현재 편집 buffer로 결과를 재해석하지 않는다.
@@ -293,3 +293,16 @@ macOS ARM64는 `.app` 구조/아이콘/runtime 자원 위치/실행 권한을 �
 각 검토 회차에 `review-<date>-<iteration>.md`를 작성한다. 필드는 요구 ID, 기대 동작, 구현 위치, 시험 명령/환경, 실제 결과, 상태, 문제 분류(계획/개발/환경), 수정 지시, 재시험, 관련 커밋이다. 01의 전체 목표와 81개 원문 항목 → 이 상세 기획 → 03의 참고/정합성 순서로 비교한다. planning issue이면 01→02→03을 갱신하고 이전 시험의 유효성을 다시 평가한다. development issue이면 수정 branch를 만들어 구현/시험을 재수행한다.
 
 모든 필수 항목이 증거로 통과하기 전에는 전체 완료를 선언하지 않는다. 환경·인증·실제 OS 장비 부족은 BLOCKED로 남기고 코드와 계획의 완료 상태를 따로 보고한다. 장기 작업 중에도 검증되지 않은 항목을 완료 처리하지 않는다.
+
+
+## 추가 요구 상세화 — 2026-12-03, 단계 2
+
+ADR-015: driver 등록과 제품 compatibility는 별개다. 프로필은 JAR 목록/hash·driver class·JDBC URL·user·공개 property·secret policy를 공통으로 가진다. PG 예제는 org.postgresql.Driver 및 jdbc:postgresql://host:5432/database, SQLite는 org.sqlite.JDBC 및 jdbc:sqlite:/absolute/path 또는 :memory:, Oracle은 oracle.jdbc.OracleDriver 및 jdbc:oracle:thin:@//host:1521/service를 제안한다. 예제를 선택할 때 URL/class만 명시적으로 변경하며 기존 암호를 새 대상에 자동전송하지 않는다. PG sslmode/sslrootcert는 PG에만 표시/전달하고 Oracle TCPS는 별도 URI와 지원 property/인증서 검증으로 처리한다. SQLite는 네트워크 TLS 상태를 표시하지 않는다.
+
+ADR-016: JDBC metadata capability와 SQL dialect를 분리한다. schema가 없는 SQLite에서 schema 선택을 강요하지 않고 table metadata를 직접 요청할 수 있어야 한다. 식별자는 dialect-aware preview_sql로 인용한다. Oracle은 FETCH FIRST, PG/SQLite는 LIMIT을 사용하며 실제 parser/driver 실패는 명확히 표시한다. SQL*Plus 명령과 PL/SQL, document/graph query languages는 단일 SQL문 정책의 우회 경로로 사용하지 않는다. Generic JDBC를 등록할 수 있더라도 parser/metadata/driver 조합이 검증되지 않았으면 실험 상태로 표시한다.
+
+ADR-017: SQL 복구는 실행 이력과 분리한 opt-in plaintext 저장이다. preferences의 recovery_enabled=false, retention_days=7이 기본이며 화면에 민감성/보존/삭제를 설명한다. editor 변경 revision과 1초 inactivity를 추적하고 dirty SQL만 background SQLite에 저장한다. 쓰기/삭제를 직렬화해 폐기 뒤 stale write가 복원되지 않게 한다. 복원은 title/sql/profile reference만 적용하고 session/transaction/query는 시작하지 않는다. 저장 실패는 탭을 유지하고 명시 파일 저장을 안내한다. 4 MiB/탭, 전체32 MiB/128탭 제한은 원문을 자동삭제하거나 잘라내는 근거가 아니다. 최초 dirty 상태에서 배너로 현재 복구 상태를 알린다.
+
+ADR-018: System/Light/Dark는 저장된 preference로 복원하며 System일 때 OS appearance 변경을 따른다. SQL token, NULL, disabled action, error, selected cell, modal의 가독성을 native inspection으로 확인한다. 키맵 편집은 유효성/중복을 검사하고 명확한 재시작 적용 안내로 editor 내부 기본 바인딩을 손상하지 않는다.
+
+실사용 안정성 우선순위: 연결→결과→metadata 실제 흐름, dirty/transaction/quit 보호, 마지막 다크 테마 확인 후 정밀 입력지연/RSS/강제종료 복구 시험. GUI thread는 JDBC·파일·SQLite·keyring 작업을 수행하지 않는다. 한 결과는 한 typed buffer만 보유하고 inspector/clipboard 복제는 명시 요청 시 bounded 값에만 수행한다. NoSQL/Graph 전용 UI는 향후 extension capability이고 일반 결과 그리드만으로 지원완료를 주장하지 않는다.
