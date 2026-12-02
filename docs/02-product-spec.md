@@ -324,3 +324,5 @@ T-23 캡처 상세: 별도 integration helper가 macOS owner-PID로 찾은 windo
 실제 화면 검수 수정: 하단에는 현재 탭의 프로필명과 dialect 설명을 표시한다. JDBC metadata product 필드가 계약에 없으므로 검증된 DB product라는 표시는 하지 않는다. 첫 프로필 생성은 빈 sidebar의 New connection 주 액션으로 노출하고 검색만 비었을 때 No matching connections를 표시한다. 상태/행동에 기여하지 않는 반복 홍보 문구는 제거한다.
 
 닫기 원자성 수정: SQL 변경 확인과 DB 트랜잭션 확인은 별개 단계다. 복구초안 삭제는 실제 탭 제거가 확정된 시점에만 큐잉한다. busy로 닫기 거부, 트랜잭션 확인 취소, rollback/commit/close 실패는 초안을 삭제하지 않는다. 명시 SQL 파일 저장 성공은 파일에 복사본이 있으므로 별도 초안 정리 정책을 유지한다.
+
+비동기 닫기 승인에는 현재 SQL revision을 함께 기록한다. worker 종료까지 SQL revision이 바뀌면 연결 정리는 마치되 탭 제거와 복구초안 삭제를 취소한다. SQL은 계속 편집 가능하며 새 변경을 버리려면 다시 명시 닫기 확인을 거쳐야 한다.

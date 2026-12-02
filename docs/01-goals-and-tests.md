@@ -279,3 +279,5 @@ T-23 시각 증거 추가: hosted runner에서만 fixture 앱 PID에 속한 창 
 T-23 시각 검수 추가: 하단 연결 설명은 현재 워크시트 프로필을 반영하며 프로필 없음에는 표시하지 않는다. 첫 시작 New connection과 검색 결과 없음 안내를 구분한다.
 
 복구 무결성 재검토: SQL Discard 선택 뒤 트랜잭션 닫기를 취소하면 열린 탭과 마지막 복구 체크포인트가 모두 남아야 한다. 실제 SQLite manual-failed session에서 체크포인트 저장→닫기→Keep session→Store 원문 보존을 합격 조건으로 추가한다.
+
+닫기 중 새 SQL 보존 합격 조건: 실제 rollback-close 승인 직후 editor 변경 이벤트가 발생하면 DB 연결 종료 후에도 새 원문과 dirty 상태를 가진 탭이 남아야 한다. 수정 전 fixture는 새 SQL 소실 FAIL을 재현했다.
