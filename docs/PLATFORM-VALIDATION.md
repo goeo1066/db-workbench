@@ -2,19 +2,29 @@
 
 Do not infer desktop support from a library test or workflow file. Track each layer independently.
 
+Package acceptance passed on both targets at client `e9d863b` with immutable JDBC
+`3d1392a7cb98e174ba91c42267fedce4bdc77b9e`:
+[run46935515771](https://github.com/goeo1066/db-workbench/actions/runs/46935515771).
+macOS job143656027718 and Windows job143656027816 are both successful.
+
 | Gate | macOS ARM64 | Windows x64 |
 |---|---|---|
-| GPUI native build | Pending UI agent evidence | NOT RUN |
-| Hangul IME/edit/undo/selection | NOT RUN | NOT RUN |
-| Actual DB query from GUI | NOT RUN | NOT RUN |
-| Read-only virtualized grid responsiveness | NOT RUN | NOT RUN |
-| OS credential store interaction | NOT RUN | NOT RUN |
-| App bundle layout/manifest | Scripts authored; actual UI artifact pending | Scripts authored; actual artifact pending |
-| Extracted package runtime JDBC smoke | Pending client artifact | NOT RUN |
+| GPUI native release build and version command | PASS | PASS |
+| Core tests including concurrent Korean state path | PASS,22 integration tests | PASS,22 integration tests |
+| Actual PostgreSQL actor test | PASS | PASS |
+| OS credential store round-trip | PASS, explicitly executed ignored test | PASS, explicitly executed ignored test |
+| App bundle layout/manifest/archive inventory | PASS | PASS |
+| Extracted package runtime JDBC smoke, no system Java PATH | PASS | PASS |
+| Full Unicode runtime relocation | PASS | UNSUPPORTED observed Java17 DLL lookup failure |
+| Fresh ASCII application folder with spaces | Covered by Unicode+space relocation | PASS |
+| Hangul IME, GUI query/grid interaction | Separate UI acceptance | Separate UI acceptance |
 | Clean host installation without Java | NOT RUN | NOT RUN |
 | Signing/notarization | NOT RUN | NOT RUN |
 
-The library's local macOS Java17 relocation/TLS smoke result is useful prerequisite evidence, but is not marked as a client GUI pass here.
+UI evidence is maintained in [UI-VALIDATION.md](UI-VALIDATION.md). This package
+workflow does not launch the interactive GUI and must not be used as IME/GPU
+acceptance. The credential-store test was not merely listed as ignored: the
+workflow executes it separately and checks the actual result.
 
 `target/platform-evidence/<platform>.json` reports app layout, app inventory, archive extraction, and nested runtime checks. Until specifically executed elsewhere, the report deliberately retains:
 
@@ -25,7 +35,7 @@ The library's local macOS Java17 relocation/TLS smoke result is useful prerequis
 
 Before release, attach exact native runner URLs, source SHAs, package SHA-256, device/OS/GPU/display scaling, and the explicit UI acceptance checklist from the product plan. Missing platform access must remain visible rather than being relabelled as a successful test.
 
-A GPUI dependency trial found a toolchain mismatch: selected gpui-pre-macros0.3.15 uses `trim_prefix`, which failed under local Rust1.98.1. The native CI therefore pins Rust1.100.0. This is a concrete correction to the initial upstream documentation-based toolchain assumption; native compile results must still verify it.
+A GPUI dependency trial found a toolchain mismatch: selected gpui-pre-macros0.3.15 uses `trim_prefix`, which failed under local Rust1.98.1. The native CI therefore pins Rust1.100.0. This is a concrete correction to the initial upstream documentation-based toolchain assumption; both native compile jobs above verified the corrected toolchain.
 
 ## Verified JDBC input for downstream native CI
 
