@@ -1231,6 +1231,11 @@ impl Workbench {
             .collect();
         let continue_quit = !closed.is_empty() && self.quitting;
         for id in closed {
+            if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)
+                && !tab.draft_id.is_empty()
+            {
+                self.draft_deletions.push(tab.draft_id.clone());
+            }
             self.tabs.retain(|tab| tab.id != id);
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
             changed = true;
@@ -1750,10 +1755,10 @@ impl Workbench {
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
             return;
         };
-        if !tab.draft_id.is_empty() {
-            self.draft_deletions.push(tab.draft_id.clone());
-        }
         if tab.worker.is_none() && !tab.busy {
+            if !tab.draft_id.is_empty() {
+                self.draft_deletions.push(tab.draft_id.clone());
+            }
             self.tabs.retain(|tab| tab.id != id);
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
             self.focus_query(window, cx);
