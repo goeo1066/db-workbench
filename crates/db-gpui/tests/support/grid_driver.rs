@@ -69,10 +69,9 @@ async fn hosted_copy(h: &NativeHarness, cx: &mut AsyncApp, expected: &str) -> Re
         if copied.as_deref() == Some(expected) || (expected.is_empty() && copied.is_none()) {
             return Ok(());
         }
-        require(
-            Instant::now() < deadline,
-            "Actual hosted clipboard does not match the selected typed value",
-        )?;
+        if Instant::now() >= deadline {
+            return Err(format!("Actual hosted clipboard mismatch: expected {} bytes, received {:?} bytes, prefix {:?}", expected.len(), copied.as_ref().map(String::len), copied.as_ref().map(|text| text.chars().take(24).collect::<String>())));
+        }
         cx.background_executor()
             .timer(Duration::from_millis(25))
             .await;
@@ -254,6 +253,7 @@ async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
     )?;
     if hosted_runner() {
         hosted_copy(h, cx, &long).await?;
+        println!("PASS actual hosted clipboard full long-cell copy");
         h.mouse_click(
             cx,
             point(bounds.origin.x + px(5.), bounds.origin.y + px(12.)),
@@ -268,7 +268,7 @@ async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
             })?,
             "Native row-header mouse event did not select row zero",
         )?;
-        hosted_copy(h, cx, &format!("\\N\t\t{long}\t한글")).await?;
+        hosted_copy(h, cx, &format!("\\N\t\"\"\t{long}\t한글")).await?;
         println!(
             "PASS actual hosted clipboard cell/row copy preserves full text, NULL and empty fields"
         );
