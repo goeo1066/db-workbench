@@ -96,6 +96,25 @@ fn sqlite_round_trip_and_secret_deletion_outbox_are_atomic() {
     assert_eq!(store.cleanup_secrets(&MemorySecrets::default()).unwrap(), 0);
 }
 #[test]
+fn concurrent_first_opens_preserve_every_registered_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("concurrent.db");
+    let start = std::sync::Barrier::new(6);
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            let path = &path;
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                let mut store = Store::open(path).unwrap();
+                store.save_profile(&profile()).unwrap();
+            });
+        }
+    });
+    assert_eq!(Store::open(path).unwrap().profiles().unwrap().len(), 6);
+}
+
+#[test]
 fn rejects_newer_unrecognized_and_corrupt_databases_without_reset() {
     let dir = tempfile::tempdir().unwrap();
     let newer = dir.path().join("newer.db");
