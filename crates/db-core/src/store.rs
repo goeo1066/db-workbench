@@ -98,6 +98,15 @@ pub struct Store {
 }
 impl Store {
     pub fn default_path() -> CoreResult<PathBuf> {
+        if let Some(dir) = std::env::var_os("DB_WORKBENCH_STATE_DIR") {
+            let dir = PathBuf::from(dir);
+            if !dir.is_absolute() {
+                return Err(CoreError::Storage(
+                    "DB_WORKBENCH_STATE_DIR must be an absolute directory path".into(),
+                ));
+            }
+            return Ok(dir.join("state.sqlite3"));
+        }
         directories::ProjectDirs::from("io.github", "goeo1066", "DB Workbench")
             .map(|dir| dir.data_local_dir().join("state.sqlite3"))
             .ok_or_else(|| {
