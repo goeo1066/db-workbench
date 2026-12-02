@@ -1,4 +1,6 @@
-use crate::{CoreError, CoreResult, Profile, SecretPolicy, SecretStore};
+use crate::{
+    CoreError, CoreResult, CredentialCache, Credentials, Profile, SecretPolicy, SecretStore,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -296,16 +298,73 @@ impl Store {
     /// Retryable outbox: failed OS deletions remain visible instead of being lost.
     pub fn cleanup_secrets(&mut self, secrets: &dyn SecretStore) -> CoreResult<usize> {
         for key in self.pending_secret_deletions()? {
-            if secrets.delete(&key).is_ok() {
-                self.connection
-                    .execute(
-                        "DELETE FROM secret_deletions WHERE credential_key=?1",
-                        [key],
-                    )
-                    .map_err(storage)?;
+            // Serialize cleanup with a subsequent save for this credential identity.
+            let tx = self
+                .connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            if queued(&tx, &key)? && secrets.delete(&key).is_ok() {
+                tx.execute(
+                    "DELETE FROM secret_deletions WHERE credential_key=?1",
+                    [&key],
+                )
+                .map_err(storage)?;
             }
+            tx.commit().map_err(storage)?;
         }
         Ok(self.pending_secret_deletions()?.len())
+    }
+    pub fn saved_password(
+        &self,
+        profile: &Profile,
+        cache: &CredentialCache,
+        secrets: &dyn SecretStore,
+    ) -> CoreResult<Option<Credentials>> {
+        if profile.secret_policy != SecretPolicy::OsStore {
+            return cache.retrieve(profile, secrets);
+        }
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )
+        .map_err(storage)?;
+        if !registered_identity(&tx, profile)? || queued(&tx, &profile.credential_key())? {
+            return Ok(None);
+        }
+        cache.retrieve(profile, secrets)
+    }
+    /// Replace a retired credential only after clearing its previous value.
+    pub fn remember_password(
+        &mut self,
+        profile: &Profile,
+        password: Credentials,
+        cache: &mut CredentialCache,
+        secrets: &dyn SecretStore,
+    ) -> CoreResult<()> {
+        cache.retain_profile(profile);
+        if profile.secret_policy != SecretPolicy::OsStore {
+            return cache.remember(profile, password, secrets);
+        }
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage)?;
+        if !registered_identity(&tx, profile)? {
+            return Err(CoreError::Validation(
+                "Save this connection profile before storing its password".into(),
+            ));
+        }
+        let key = profile.credential_key();
+        if queued(&tx, &key)? {
+            secrets.delete(&key)?;
+            tx.execute(
+                "DELETE FROM secret_deletions WHERE credential_key=?1",
+                [&key],
+            )
+            .map_err(storage)?;
+        }
+        cache.remember(profile, password, secrets)?;
+        tx.commit().map_err(storage)
     }
     pub fn preferences(&self) -> CoreResult<Preferences> {
         read_preferences(&self.connection)
@@ -440,4 +499,32 @@ fn read_preferences(connection: &Connection) -> CoreResult<Preferences> {
     };
     prefs.validate()?;
     Ok(prefs)
+}
+
+fn queued(connection: &Connection, key: &str) -> CoreResult<bool> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM secret_deletions WHERE credential_key=?1)",
+            [key],
+            |row| row.get(0),
+        )
+        .map_err(storage)
+}
+fn registered_identity(connection: &Connection, profile: &Profile) -> CoreResult<bool> {
+    let body: Option<String> = connection
+        .query_row(
+            "SELECT body FROM profiles WHERE id=?1",
+            [&profile.id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage)?;
+    let stored: Option<Profile> = body
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(storage)?;
+    Ok(stored.is_some_and(|p| {
+        p.secret_policy == profile.secret_policy && p.credential_key() == profile.credential_key()
+    }))
 }
