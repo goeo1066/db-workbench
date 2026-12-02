@@ -275,3 +275,5 @@ T-12 추가 합격 조건: opt-in 전 SQL 원문 없음; 활성화 후 debounce 
 합격 조건: (a) 편집기→그리드→편집기 focus 이동 후 해당 컨트롤의 정상 키 액션이 작동한다. (b) hosted runner에서 셀/행 선택 후 제품 Copy 경로와 실제 clipboard 내용을 대조하며 NULL과 빈 문자열을 구분한다. 로컬 사용자 clipboard는 읽거나 쓰지 않고 이 항목을 NOT_RUN으로 기록한다. (c) 80열과 1,000행 이상 결과에서 수직/수평 스크롤 후 화면 밖 값 선택이 올바른 원래 행/열에 대응한다. 가상화 범위 관측이 가능하면 visible range를 확인하고, 불가능하면 전체 가상화 성능을 합격이라고 주장하지 않는다. (d) 긴 문자열은 bounded preview와 전달된 전체 값의 inspector가 일치하며 빈 값/NULL과 혼동하지 않는다. (e) row cap을 넘는 질의에서 loaded row count, limited 상태, 다음 페이지 차단과 표시가 일치한다. 실제 OS 후보창·물리 마우스와 정밀 지연/RSS 측정은 이 시험의 합격으로 대체하지 않는다.
 
 T-23 시각 증거 추가: hosted runner에서만 fixture 앱 PID에 속한 창 한 개의 Light/Dark 결과 화면을 캡처한다. 전체 데스크톱이나 다른 앱 창은 캡처하지 않는다. API/권한/렌더러 제약이면 이유를 artifact에 기록하며 screenshot 미생성을 기능 테스트 성공과 혼동하지 않는다.
+
+T-23 시각 검수 추가: 하단 연결 설명은 현재 워크시트 프로필을 반영하며 프로필 없음에는 표시하지 않는다. 첫 시작 New connection과 검색 결과 없음 안내를 구분한다.

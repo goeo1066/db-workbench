@@ -320,3 +320,5 @@ ADR-019 — SQL 저장은 tab별 pending 상태로 중복 시작을 막는다. s
 행 cap 도달 시 buffer limited=true, has_more=false, status의 limit 안내와 추가 fetch 차단을 함께 검증한다. 실제 view frame을 준비하여 렌더 경로까지 지나가되 픽셀 글자/대비를 자동 검증했다고 표현하지 않는다. clipboard 셀/행 복사와 실제 내용 확인은 GitHub hosted CI에만 한정하고 로컬에서는 모두 건너뛴다. 결과 데이터 fixture는 비민감 문자열만 사용하며 사용자의 기존 clipboard를 백업 명목으로 읽는 일도 하지 않는다.
 
 T-23 캡처 상세: 별도 integration helper가 macOS owner-PID로 찾은 window ID에 `screencapture -l`을 적용하고, Windows는 EnumWindows의 PID/창 제목/가시성을 확인한 HWND만 PrintWindow로 저장한다. 앱 제품 소스에 screenshot API나 test mode를 추가하지 않는다. 두 파일은 synthetic SQLite 결과·explorer가 있는 Light/Dark 상태에서 생성하며 검토 전에는 pixel/대비 PASS로 표시하지 않는다.
+
+실제 화면 검수 수정: 하단에는 현재 탭의 프로필명과 dialect 설명을 표시한다. JDBC metadata product 필드가 계약에 없으므로 검증된 DB product라는 표시는 하지 않는다. 첫 프로필 생성은 빈 sidebar의 New connection 주 액션으로 노출하고 검색만 비었을 때 No matching connections를 표시한다. 상태/행동에 기여하지 않는 반복 홍보 문구는 제거한다.

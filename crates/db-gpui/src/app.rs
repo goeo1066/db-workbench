@@ -2148,7 +2148,13 @@ impl Workbench {
                         .p_4()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child("Add a connection to get started."),
+                        .v_flex().gap_3()
+                        .child(if self.profiles.is_empty() { "Add a connection to get started." } else { "No matching connections" })
+                        .when(self.profiles.is_empty(), |el| el.child(
+                            Button::new("first-connection").primary().label("New connection")
+                                .disabled(self.storage_busy)
+                                .on_click(cx.listener(|this, _, window, cx| this.open_connection_form(false, window, cx)))
+                        )),
                 )
             })
             .child(
@@ -2416,15 +2422,6 @@ impl Workbench {
                             )
                     })),
             )
-            .child(
-                div()
-                    .p_3()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Local workspace · No cloud sync"),
-            )
             .into_any_element()
     }
 
@@ -2683,7 +2680,7 @@ impl Workbench {
                         .child(Button::new("inspect-cell").xsmall().ghost().label("Inspect cell").disabled(rows == 0).on_click(cx.listener(|this, _, window, cx| this.inspect_cell(window, cx))))
                         .child(Button::new("copy-result").xsmall().ghost().label("Copy selection").disabled(rows == 0).on_click(cx.listener(|this, _, _, cx| this.copy_result(cx))))
                         .child(Button::new("fetch-next").xsmall().label("Next page").disabled(!can_fetch).on_click(cx.listener(|this, _, _, cx| this.fetch_next(cx)))))
-                    .child(div().flex_1().min_h_0().when(has_result, |el| el.child(DataTable::new(&grid))).when(!has_result, |el| el.child(div().size_full().v_flex().gap_2().items_center().justify_center().text_color(cx.theme().muted_foreground).child(div().text_lg().child("Your query results appear here")).child(div().text_sm().child("Exact values · Bounded pages · Independent sessions")))))
+                    .child(div().flex_1().min_h_0().when(has_result, |el| el.child(DataTable::new(&grid))).when(!has_result, |el| el.child(div().size_full().v_flex().gap_2().items_center().justify_center().text_color(cx.theme().muted_foreground).child(div().text_lg().child("Your query results appear here")))))
                     .child(div().px_4().py_2().border_t_1().border_color(cx.theme().border).flex().items_center().justify_between().text_xs().text_color(cx.theme().muted_foreground)
                         .child(format!("{rows} rows loaded · {:.1} MiB{}", bytes as f64 / (1024. * 1024.), if limited { " · LIMIT REACHED" } else { "" }))
                         .child(format!("{:.2}s", elapsed.as_secs_f64())))))))
@@ -2801,12 +2798,6 @@ impl Render for Workbench {
                                 .child("D"),
                         )
                         .child(div().text_sm().font_semibold().child("DB Workbench"))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("SQL workspace"),
-                        )
                         .child(div().flex_1())
                         .child(
                             Button::new("find-action")
@@ -2972,13 +2963,10 @@ impl Render for Workbench {
                             })
                             .child(self.status.clone()),
                     )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .pl_4()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("JDBC · PostgreSQL"),
-                    ),
+                    .when_some(self.active_tab().and_then(|tab| tab.profile.as_ref()), |el, profile| {
+                        el.child(div().flex_shrink_0().pl_4().text_color(cx.theme().muted_foreground)
+                            .child(format!("{} · {:?}", profile.name, profile.dialect())))
+                    }),
             )
     }
 }
