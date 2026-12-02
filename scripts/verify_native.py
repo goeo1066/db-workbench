@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,21 @@ from verify_app import verify
 
 ROOT=Path(__file__).resolve().parents[1]
 
+
+def native_secret_check():
+    command = ['cargo', 'test', '--locked', '-p', 'db-core', '--test', 'core', 'native_secret_round_trip', '--', '--ignored', '--exact']
+    process = subprocess.Popen(command, cwd=ROOT, start_new_session=os.name != 'nt')
+    try:
+        code = process.wait(timeout=45)
+        return {'status': 'pass' if code == 0 else 'fail', 'exit_code': code}
+    except subprocess.TimeoutExpired:
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], timeout=15, check=True)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=10)
+        return {'status': 'blocked', 'reason': 'Native credential store did not respond within 45 seconds'}
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--library-repo',type=Path,required=True)
@@ -20,7 +36,12 @@ if __name__=='__main__':
     library=a.library_repo.resolve()
     sys.path.insert(0,str(library/'scripts'))
     from package_runtime import host_target,safe_extract
-    subprocess.run(['cargo','test','--locked','--workspace','--all-targets','--','--include-ignored'],cwd=ROOT,check=True)
+    subprocess.run(['cargo','test','--locked','--workspace','--all-targets'],cwd=ROOT,check=True)
+    subprocess.run(['cargo','test','--locked','-p','db-core','--test','postgres_actor','--','--ignored'],cwd=ROOT,check=True)
+    secret_status=native_secret_check()
+    evidence=ROOT/'target'/'platform-evidence'
+    evidence.mkdir(parents=True,exist_ok=True)
+    (evidence/'native-secret-store.json').write_text(json.dumps(secret_status,indent=2)+'\n')
     subprocess.run(['cargo','build','--locked','--release','-p','db-gpui'],cwd=ROOT,check=True)
     suffix='.exe' if os.name=='nt' else ''
     target=host_target()
@@ -30,7 +51,10 @@ if __name__=='__main__':
         safe_extract(archive,unpacked)
         report=verify(Path(unpacked)/app.name,library)
     report['archive_extract']='pass'
+    report['native_secret_store']=secret_status
     report_path=ROOT/'target'/'platform-evidence'/f'{target}.json'
     report_path.parent.mkdir(parents=True,exist_ok=True)
     report_path.write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report,indent=2))
+    if secret_status['status'] != 'pass':
+        raise RuntimeError('Native credential-store gate did not pass; see native-secret-store.json. Packaging evidence was retained.')
