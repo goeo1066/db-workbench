@@ -376,12 +376,7 @@ impl Store {
             rusqlite::TransactionBehavior::Immediate,
         )
         .map_err(storage)?;
-        tx.execute(
-            "INSERT INTO preferences VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
-            [serde_json::to_string(prefs).map_err(storage)?],
-        )
-        .map_err(storage)?;
-        prune(&tx, prefs)?;
+        write_preferences(&tx, prefs)?;
         tx.commit().map_err(storage)
     }
     pub fn purge_drafts(&self) -> CoreResult<()> {
@@ -462,28 +457,22 @@ impl Store {
         &mut self,
         bindings: &std::collections::BTreeMap<String, String>,
     ) -> CoreResult<()> {
-        let mut chords = std::collections::BTreeSet::new();
-        for (action, chord) in bindings {
-            if action.is_empty()
-                || action.len() > 80
-                || chord.is_empty()
-                || chord.len() > 80
-                || !chords.insert(chord.to_lowercase())
-            {
-                return Err(CoreError::Validation(
-                    "Keybindings contain invalid or duplicate shortcuts".into(),
-                ));
-            }
-        }
         let tx = self.connection.transaction().map_err(storage)?;
-        tx.execute("DELETE FROM keybindings", []).map_err(storage)?;
-        for (action, chord) in bindings {
-            tx.execute(
-                "INSERT INTO keybindings VALUES(?1,?2)",
-                params![action, chord],
-            )
+        write_bindings(&tx, bindings)?;
+        tx.commit().map_err(storage)
+    }
+    pub fn save_settings(
+        &mut self,
+        prefs: &Preferences,
+        bindings: &std::collections::BTreeMap<String, String>,
+    ) -> CoreResult<()> {
+        prefs.validate()?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
-        }
+        write_preferences(&tx, prefs)?;
+        write_bindings(&tx, bindings)?;
         tx.commit().map_err(storage)
     }
 }
@@ -527,4 +516,40 @@ fn registered_identity(connection: &Connection, profile: &Profile) -> CoreResult
     Ok(stored.is_some_and(|p| {
         p.secret_policy == profile.secret_policy && p.credential_key() == profile.credential_key()
     }))
+}
+
+fn write_preferences(tx: &Connection, prefs: &Preferences) -> CoreResult<()> {
+    tx.execute(
+        "INSERT INTO preferences VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+        [serde_json::to_string(prefs).map_err(storage)?],
+    )
+    .map_err(storage)?;
+    prune(tx, prefs)
+}
+
+fn write_bindings(
+    tx: &Connection,
+    bindings: &std::collections::BTreeMap<String, String>,
+) -> CoreResult<()> {
+    let mut chords = std::collections::BTreeSet::new();
+    for (action, chord) in bindings {
+        if action.is_empty()
+            || action.len() > 80
+            || chord.len() > 80
+            || (!chord.is_empty() && !chords.insert(chord.to_lowercase()))
+        {
+            return Err(CoreError::Validation(
+                "Keybindings contain invalid or duplicate shortcuts".into(),
+            ));
+        }
+    }
+    tx.execute("DELETE FROM keybindings", []).map_err(storage)?;
+    for (action, chord) in bindings {
+        tx.execute(
+            "INSERT INTO keybindings VALUES(?1,?2)",
+            params![action, chord],
+        )
+        .map_err(storage)?;
+    }
+    Ok(())
 }
