@@ -537,6 +537,27 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             "Commit escaped the failed transaction guard",
         )?;
         println!("PASS failed transaction blocks execute/commit and preserves rollback/close");
+        h.wait(cx, "checkpoint before cancelled close", |view, _| {
+            view.active_tab().is_some_and(|tab| tab.persisted_revision == tab.recovery_revision && !view.recovery_busy)
+        }).await?;
+        let draft_id = h.update(cx, |view, window, cx| {
+            let tab = view.active_tab().unwrap();
+            let id = tab.id;
+            let draft_id = tab.draft_id.clone();
+            view.close_tab_after_edits(id, window, cx);
+            draft_id
+        })?;
+        require(h.update(cx, |_, window, cx| window.has_active_dialog(cx))?, "Pending close did not require transaction resolution")?;
+        h.update(cx, |view, window, cx| {
+            window.close_dialog(cx);
+            view.quitting = false;
+        })?;
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        h.wait(cx, "cancelled-close recovery settled", |view, _| !view.recovery_busy && view.draft_deletions.is_empty()).await?;
+        let drafts = cx.background_spawn(async { Store::open_default()?.drafts() }).await.map_err(|e| e.to_string())?;
+        require(drafts.iter().any(|draft| draft.tab_id == draft_id && draft.sql.contains("duplicate")), "Cancelled pending-transaction close deleted the still-open SQL recovery checkpoint")?;
+        println!("PASS cancelled transaction-close preserves the current SQL recovery checkpoint");
+
         h.action(cx, Disconnect).await?;
         require(
             h.update(cx, |_, window, cx| window.has_active_dialog(cx))?,

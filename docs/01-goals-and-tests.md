@@ -277,3 +277,5 @@ T-12 추가 합격 조건: opt-in 전 SQL 원문 없음; 활성화 후 debounce 
 T-23 시각 증거 추가: hosted runner에서만 fixture 앱 PID에 속한 창 한 개의 Light/Dark 결과 화면을 캡처한다. 전체 데스크톱이나 다른 앱 창은 캡처하지 않는다. API/권한/렌더러 제약이면 이유를 artifact에 기록하며 screenshot 미생성을 기능 테스트 성공과 혼동하지 않는다.
 
 T-23 시각 검수 추가: 하단 연결 설명은 현재 워크시트 프로필을 반영하며 프로필 없음에는 표시하지 않는다. 첫 시작 New connection과 검색 결과 없음 안내를 구분한다.
+
+복구 무결성 재검토: SQL Discard 선택 뒤 트랜잭션 닫기를 취소하면 열린 탭과 마지막 복구 체크포인트가 모두 남아야 한다. 실제 SQLite manual-failed session에서 체크포인트 저장→닫기→Keep session→Store 원문 보존을 합격 조건으로 추가한다.

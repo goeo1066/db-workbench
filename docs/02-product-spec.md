@@ -322,3 +322,5 @@ ADR-019 — SQL 저장은 tab별 pending 상태로 중복 시작을 막는다. s
 T-23 캡처 상세: 별도 integration helper가 macOS owner-PID로 찾은 window ID에 `screencapture -l`을 적용하고, Windows는 EnumWindows의 PID/창 제목/가시성을 확인한 HWND만 PrintWindow로 저장한다. 앱 제품 소스에 screenshot API나 test mode를 추가하지 않는다. 두 파일은 synthetic SQLite 결과·explorer가 있는 Light/Dark 상태에서 생성하며 검토 전에는 pixel/대비 PASS로 표시하지 않는다.
 
 실제 화면 검수 수정: 하단에는 현재 탭의 프로필명과 dialect 설명을 표시한다. JDBC metadata product 필드가 계약에 없으므로 검증된 DB product라는 표시는 하지 않는다. 첫 프로필 생성은 빈 sidebar의 New connection 주 액션으로 노출하고 검색만 비었을 때 No matching connections를 표시한다. 상태/행동에 기여하지 않는 반복 홍보 문구는 제거한다.
+
+닫기 원자성 수정: SQL 변경 확인과 DB 트랜잭션 확인은 별개 단계다. 복구초안 삭제는 실제 탭 제거가 확정된 시점에만 큐잉한다. busy로 닫기 거부, 트랜잭션 확인 취소, rollback/commit/close 실패는 초안을 삭제하지 않는다. 명시 SQL 파일 저장 성공은 파일에 복사본이 있으므로 별도 초안 정리 정책을 유지한다.
