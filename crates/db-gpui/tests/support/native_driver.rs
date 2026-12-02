@@ -234,6 +234,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     if phase == "stability" || phase == "stability-restore" {
         return stability_case(&h, cx, phase == "stability-restore").await;
     }
+    if phase == "storage-retry" {
+        storage_retry_case(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "postgres" {
         postgres_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
@@ -849,7 +853,7 @@ pub fn native_test_main() {
             );
             (info, token)
         });
-        if phase == "flow" {
+        if phase == "flow" || phase == "storage-retry" {
             let prefs = Preferences {
                 recovery_enabled: true,
                 row_limit: 1000,
@@ -940,7 +944,7 @@ pub fn native_test_main() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&root).expect("isolated test directory");
-    for phase in ["flow", "restore", "verify-theme"] {
+    for phase in ["storage-retry", "flow", "restore", "verify-theme"] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--phase", phase])
             .env("DB_WORKBENCH_STATE_DIR", &root)
