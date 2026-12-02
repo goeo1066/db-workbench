@@ -171,3 +171,5 @@ T-12의 동시 실행 시험과 ADR-019를 검토했다. 프로필은 여러 프
 지속 타이핑의 recovery starvation 검토: idle-only debounce에는 최대 보존 지연이 없다는 설계 누락을 수정했다. 01 최대5초 checkpoint 시험→02 idle/maximum-age 정책→UI 변경 이벤트/저장 완료 이벤트 정합성 순으로 재검토했다. 부모 view의 매 글자 강제 repaint는 구현상의 불필요한 부담으로 분류해 상태 전환 때만 요청한다. 정밀 입력지연 측정의 후순위는 유지한다.
 
 T-22는 DataGrip에서 참고한 워크시트 실행 범위와 결과 영역을 편집 상태에서 함께 사용한다. 지연 수치는 같은 기기나 입력 경로에서 직접 측정한 값만 보고한다. 타 제품의 성능에 대한 비교 수치는 사용하지 않는다.
+
+DataGrip의 별도 SQL 파일을 편집하고 저장하는 흐름을 유지한다. 디스크에서 미리 발생한 변경은 충돌로 표시한다. Windows의 기존 파일 교체에는 원래 DACL을 보존하는 플랫폼 API를 사용한다. [DataGrip 파일 관리](https://www.jetbrains.com/help/datagrip/working-with-source-code.html) · [Windows 파일 교체 규약](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)
