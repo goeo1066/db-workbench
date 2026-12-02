@@ -1135,6 +1135,7 @@ name = "db-gpui"
 version = "0.1.0"
 dependencies = [
  "db-core",
+ "embed-resource",
  "gpui-kit",
  "libc",
  "objc2-foundation 0.3.2",
