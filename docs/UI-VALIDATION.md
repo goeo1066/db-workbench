@@ -195,3 +195,23 @@ These remain open acceptance checks, as do precise typing latency and memory lim
 passed after moving the included native helper under `tests/support` so Cargo does
 not mistake it for a standalone test crate. This result is scoped to the integration
 revision and must be rerun after later changes.
+
+### Hosted native run and Windows stack correction
+
+[GUI run 46935606611](https://github.com/goeo1066/db-workbench/actions/runs/46935606611)
+built the native integration executable on both macOS ARM64 and Windows x64 using
+immutable JDBC source, checksum-pinned Java/SQLite, and the reduced runtime modules.
+The macOS job passed the complete native suite. Windows compilation passed but its
+main thread overflowed the stack before the native window was created. This is an
+initialization failure, **not** evidence that hosted Windows lacks a usable GPU or
+desktop, and is not reported as successful GUI acceptance.
+
+The next correction gives all MSVC executables in db-gpui (production and test) an
+8 MiB stack reservation through a package build script. MSVC's x64 default reserve
+is 1 MiB; reserve and committed physical pages are distinct. The commit amount is
+left at the OS default. See [Microsoft /STACK documentation](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations?view=msvc-170).
+The hypothesis requires a new Windows native run; increasing the reservation alone
+is not acceptance evidence. Additional stage markers distinguish framework init
+from window construction. Local reduced-runtime tests also passed separate Test
+Connection session cleanup, independent-tab switching, active-profile deletion
+rejection and confirmed deletion while preserving SQL and removing stale context.
