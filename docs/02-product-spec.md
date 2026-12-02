@@ -232,9 +232,9 @@ secret_refs의 store_id는 profile ID뿐 아니라 connection identity에 바인
 
 SQLite 사용은 이 제품의 설계 결정이다. 참고 제품들이 모두 SQLite를 사용한다고 주장하지 않는다. SQLite는 다중 레코드 수정의 원자성, 스키마 마이그레이션, 키맵/프로필 조회에 적합하고 비밀은 저장하지 않는다. 단순 UI preference도 일관된 transaction 안에서 저장한다. 크래시 복구에 필요한 journaling을 사용하되 WAL/SHM/백업에도 비밀이 없다는 시험을 포함한다.
 
-### 제안 테이블
+### 로컬 스키마
 
-`schema_migrations(version, applied_at)`, `profiles(id, name, dialect, jdbc_url, username, driver_id, public_properties, secret_policy, created_at, updated_at)`, `drivers(id, path, hash, class_name, declared_version)`, `preferences(key, value, schema_version)`, `keybindings(action_id, platform, context, chord)`, `secret_refs(profile_id, connection_identity, property_key, store_id)`를 둔다. JSON 필드는 schema 검증을 거친다. secret_refs에는 실제 비밀이 없다. SQL/history는 후속 별도 테이블로 추가하고 MVP schema가 빈 SQL 기록을 자동 수집하지 않게 한다.
+SQLite의 `PRAGMA user_version`으로 스키마를 식별한다. v2의 `profiles(id, body)`는 검증된 JSON 프로필과 등록한 driver 파일들의 경로·SHA-256을 함께 저장한다. `preferences(id, body)`, `keybindings(action, chord)`, `secret_deletions(credential_key)`는 각각 설정, 단축키, OS 저장소에서 삭제할 자격 증명 키를 담는다. `drafts(tab_id, title, sql, profile_id, updated_at)`는 복구를 켰을 때만 작성한다. 비밀번호는 사용자 OS의 보안 저장소나 현재 프로세스의 메모리에 둔다.
 
 ### 저장 실패와 복구
 
@@ -301,8 +301,13 @@ ADR-015: driver 등록과 제품 compatibility는 별개다. 프로필은 JAR �
 
 ADR-016: JDBC metadata capability와 SQL dialect를 분리한다. schema가 없는 SQLite에서 schema 선택을 강요하지 않고 table metadata를 직접 요청할 수 있어야 한다. 식별자는 dialect-aware preview_sql로 인용한다. Oracle은 FETCH FIRST, PG/SQLite는 LIMIT을 사용하며 실제 parser/driver 실패는 명확히 표시한다. SQL*Plus 명령과 PL/SQL, document/graph query languages는 단일 SQL문 정책의 우회 경로로 사용하지 않는다. Generic JDBC를 등록할 수 있더라도 parser/metadata/driver 조합이 검증되지 않았으면 실험 상태로 표시한다.
 
-ADR-017: SQL 복구는 실행 이력과 분리한 opt-in plaintext 저장이다. preferences의 recovery_enabled=false, retention_days=7이 기본이며 화면에 민감성/보존/삭제를 설명한다. editor 변경 revision과 1초 inactivity를 추적하고 dirty SQL만 background SQLite에 저장한다. 쓰기/삭제를 직렬화해 폐기 뒤 stale write가 복원되지 않게 한다. 복원은 title/sql/profile reference만 적용하고 session/transaction/query는 시작하지 않는다. 저장 실패는 탭을 유지하고 명시 파일 저장을 안내한다. 4 MiB/탭, 전체32 MiB/128탭 제한은 원문을 자동삭제하거나 잘라내는 근거가 아니다. 최초 dirty 상태에서 배너로 현재 복구 상태를 알린다.
+ADR-017: SQL 복구는 실행 이력과 분리한 opt-in plaintext 저장이다. preferences의 recovery_enabled=false, retention_days=7이 기본이며 화면에 민감성/보존/삭제를 설명한다. editor 변경 revision과 1초 inactivity 또는 연속 입력 5초를 추적하고 dirty SQL만 background SQLite에 저장한다. 쓰기/삭제를 직렬화해 폐기 뒤 stale write가 복원되지 않게 한다. 복원은 title/sql/profile reference만 적용하고 session/transaction/query는 시작하지 않는다. 저장 실패는 탭을 유지하고 명시 파일 저장을 안내한다. 4 MiB/탭, 전체32 MiB/128탭 제한은 원문을 자동삭제하거나 잘라내는 근거가 아니다. 최초 dirty 상태에서 배너로 현재 복구 상태를 알린다.
 
 ADR-018: System/Light/Dark는 저장된 preference로 복원하며 System일 때 OS appearance 변경을 따른다. SQL token, NULL, disabled action, error, selected cell, modal의 가독성을 native inspection으로 확인한다. 키맵 편집은 유효성/중복을 검사하고 명확한 재시작 적용 안내로 editor 내부 기본 바인딩을 손상하지 않는다.
 
 실사용 안정성 우선순위: 연결→결과→metadata 실제 흐름, dirty/transaction/quit 보호, 마지막 다크 테마 확인 후 정밀 입력지연/RSS/강제종료 복구 시험. GUI thread는 JDBC·파일·SQLite·keyring 작업을 수행하지 않는다. 한 결과는 한 typed buffer만 보유하고 inspector/clipboard 복제는 명시 요청 시 bounded 값에만 수행한다. NoSQL/Graph 전용 UI는 향후 extension capability이고 일반 결과 그리드만으로 지원완료를 주장하지 않는다.
+
+
+ADR-019. 앱 인스턴스가 각자의 초안을 소유한다. 각 프로세스가 임의 UUID로 만든 빈 잠금 파일을 운영체제에서 독점 잠금한다. 새 탭에는 소유자 UUID와 탭 UUID를 함께 할당한다. 새 앱은 살아 있는 프로세스의 초안을 건너뛰고 잠금이 해제된 프로세스의 초안만 SQLite 트랜잭션에서 새 ID로 이전한다. 이전 형식 ID도 같은 방법으로 한 번 복구한다. 앱이 강제 종료되면 운영체제가 잠금을 해제한다. 초안의 기본 저장 정책과 보존 기간은 ADR-017을 따른다.
+
+ADR-020. Apache Cassandra 연결은 고급 JDBC 프로필과 CQL 중 JDBC가 반환하는 표 형식을 사용한다. 사용자는 full-bundle JAR과 데이터 센터를 지정한다. 일반 SQL과 겹치는 단일 CQL 문장을 검증하고 바인딩해서 전송한다. 드라이버가 수동 트랜잭션을 제공하지 않으면 해당 워크시트에서 Commit, Rollback, 수동 전환을 할 수 없도록 한다. 컬렉션, UDT 및 CQL batch의 편집은 별도 작업이다.

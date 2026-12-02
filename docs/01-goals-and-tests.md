@@ -1,10 +1,10 @@
 # DB Workbench — 1단계: 전체 기능, 목표와 검증 계획
 
 - 작성: 2026-12-03 (Asia/Seoul)
-- 상태: 기획 기준선 v0.1, 구현/실행 검증 전
+- 이 문서의 NOT_RUN 표기는 착수 시점의 시험 계획이다. 현재 81개 요구사항의 판정과 근거는 [기능 검수](04-acceptance-review.md)에 기록한다.
 - 입력: 사용자의 직접 요청 및 입력 요구사항 초기 초안
 - 제품명: DB Workbench (작업명), 독립 공개 저장소 `db-workbench`
-- 연계 프로젝트: 독립 Rust JDBC 라이브러리 `jdbc-for-rust`. 공개 원격 URL은 게시 시 확인한다.
+- 연계 프로젝트: 독립 Rust JDBC 라이브러리 `jdbc-for-rust`. [공개 저장소](https://github.com/goeo1066/jdbc-for-rust).
 - 문서 순서: 이 문서 → [상세 기획](02-product-spec.md) → [제품 참고 및 정합성 검토](03-reference-review.md) → 구현 지시 → 이 문서부터 순차 검토.
 
 ## 1. 목표와 범위
@@ -261,3 +261,9 @@ schema/table/view/column/PK/nullable 목록을 실제 JDBC 메타데이터와 �
 각 PG major/Oracle 대상/SQLite에 실제 DB 버전·driver 버전·Java·OS·시험별 PASS/FAIL/NOT_RUN을 남긴다. 동일 JAR 등록 경로와 독립 worker 구조로 연결, SELECT, prepared parameter, 정확한 숫자/NULL/문자열, update count, metadata, commit/rollback, cancel/timeout, close를 시험한다. SQLite는 로컬 파일과 두 독립 연결의 잠금/transaction 의미를 검증하고 PG TLS 옵션을 전달하지 않는다. Oracle은 Thin URL/TCPS와 FETCH FIRST를 검증한다. driver가 제공하지 않는 capability는 Unsupported로 표시하고 빈 데이터로 오인시키지 않는다. NoSQL/GraphDB는 JDBC SQL/tabular view가 실제 제공될 때만 이 경로를 재사용한다. document/graph 전용 편집·시각화·Cypher/Gremlin 실행은 별도 확장 설계와 시험 없이는 지원 표시하지 않는다.
 
 T-12 추가 합격 조건: opt-in 전 SQL 원문 없음; 활성화 후 debounce 저장; 강제종료 후 SQL만 복원; 연결/실행/transaction 자동복원 없음; 4 MiB/탭·32 MiB/128탭 제한과 TTL; 비활성화/명시 저장·폐기 후 draft 제거; 쓰기 실패가 화면에 보이며 원문 탭이 유지됨.
+
+
+## 동시 실행과 NoSQL 추가 검증
+
+- T-12에서는 두 앱이 동시에 열린 상태에서 각기 SQL을 편집하고 첫 앱을 강제 종료한다. 살아 있는 앱의 미저장 SQL은 그 앱이 계속 소유한다. 다음에 연 앱이 중단된 탭의 마지막 체크포인트를 한 번 복구하고, 이전 탭의 닫기 작업이 복구본을 지우지 않아야 한다. 여섯 연결이 빈 로컬 저장소를 동시에 열고 각기 프로필을 저장하는 경우도 확인한다.
+- T-20의 wide-column 대상은 Apache Cassandra 5.0의 단일 노드, Java 17, 사용자가 등록한 ING JDBC 번들이다. 바인딩한 CQL의 정확한 숫자·한글·NULL, 결과 제한, 테이블 메타데이터, 수동 트랜잭션 미지원 표시를 실제 서버로 확인한다. 멀티 노드 인증과 TLS가 필요한 운영 클러스터는 다른 검증 조합이다.
