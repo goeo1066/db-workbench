@@ -305,6 +305,20 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             let mut handler = ElementInputHandler::new(window.bounds(), form.jars.clone());
             handler.replace_text_in_range(Some(0..length), &jar, window, cx);
         })?;
+        h.update(cx, |view, window, cx| view.test_connection(window, cx))?;
+        h.wait(cx, "real form test connection closed", |view, _| {
+            !view.storage_busy
+                && view.test_worker.is_none()
+                && view.status == "Connection test succeeded · test session closed"
+        })
+        .await?;
+        require(
+            h.update(cx, |view, _, _| {
+                view.active_tab().unwrap().worker.is_none() && view.profiles.is_empty()
+            })?,
+            "Test connection consumed a query session or implicitly saved a profile",
+        )?;
+        println!("PASS connection-test controller opens and closes a separate real JDBC session");
         // Save button's production controller; no alternate data/worker path.
         h.update(cx, |view, window, cx| view.save_connection(window, cx))?;
         h.wait(cx, "profile saved", |view, _| {
@@ -328,6 +342,53 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         })
         .await?;
         println!("PASS native Connect action → core actor → real JVM SQLite");
+        h.update(cx, |view, window, cx| view.delete_connection(window, cx))?;
+        require(
+            h.update(cx, |view, window, cx| {
+                view.profiles.len() == 1 && !window.has_active_dialog(cx) && view.status_error
+            })?,
+            "Deleting an active connection was not blocked",
+        )?;
+        h.action(cx, NewQuery).await?;
+        h.edit_sql(cx, "SELECT 'second tab draft'")?;
+        h.action(cx, PreviousQuery).await?;
+        require(
+            h.update(cx, |view, _, cx| {
+                view.active_tab().unwrap().worker.is_some()
+                    && view.active_tab().unwrap().editor.read(cx).value().as_ref() == INITIAL_SQL
+            })?,
+            "Tab switch lost the original session or SQL",
+        )?;
+        h.action(cx, NextQuery).await?;
+        require(
+            h.update(cx, |view, _, cx| {
+                view.active_tab().unwrap().worker.is_none()
+                    && view.active_tab().unwrap().editor.read(cx).value().as_ref()
+                        == "SELECT 'second tab draft'"
+            })?,
+            "Tab switch leaked a session or replaced the second draft",
+        )?;
+        h.action(cx, CloseQuery).await?;
+        require(
+            h.update(cx, |_, window, cx| window.has_active_dialog(cx))?,
+            "Second dirty tab did not prompt on close",
+        )?;
+        h.update(cx, |view, window, cx| {
+            window.close_dialog(cx);
+            let tab = view.active_tab_mut().unwrap();
+            tab.dirty = false;
+            let id = tab.id;
+            view.close_tab_after_edits(id, window, cx);
+        })?;
+        require(
+            h.update(cx, |view, _, _| {
+                view.tabs.len() == 1 && view.active_tab().unwrap().worker.is_some()
+            })?,
+            "Closing second tab affected the original session",
+        )?;
+        println!(
+            "PASS tab switch preserves independent SQL/session and active-profile deletion is blocked"
+        );
         input_protocol(&h, cx).await?;
         h.sql(
             cx,
@@ -475,6 +536,29 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
                 .is_some_and(|tab| !tab.busy && tab.worker.is_none())
         })
         .await?;
+        h.update(cx, |view, window, cx| view.delete_connection(window, cx))?;
+        require(
+            h.update(cx, |_, window, cx| window.has_active_dialog(cx))?,
+            "Disconnected profile deletion did not ask for confirmation",
+        )?;
+        h.update(cx, |view, window, cx| {
+            window.close_dialog(cx);
+            let profile = view.selected_profile().unwrap();
+            view.delete_profile_background(profile, cx);
+        })?;
+        h.wait(cx, "profile deleted", |view, _| {
+            !view.storage_busy && view.profiles.is_empty()
+        })
+        .await?;
+        require(
+            h.update(cx, |view, _, _| {
+                view.tabs.len() == 1 && view.active_tab().unwrap().profile.is_none()
+            })?,
+            "Profile deletion did not retain SQL and remove stale connection context",
+        )?;
+        println!(
+            "PASS confirmed profile deletion preserves SQL and detaches its connection context"
+        );
         let sql_path = PathBuf::from(&state).join("saved-query.sql");
         h.edit_sql(cx, "SELECT 10")?;
         h.update(cx, |view, window, cx| {
@@ -674,6 +758,7 @@ pub fn native_test_main() {
             .run(move |cx| {
                 eprintln!("STAGE application run callback");
                 gpui_kit::init(cx);
+                eprintln!("STAGE GPUI Kit initialized");
                 let bounds = Bounds {
                     origin: Point::default(),
                     size: size(px(1600.), px(1200.)),

@@ -495,7 +495,7 @@ impl Workbench {
             return;
         };
         if self.tabs.iter().any(|tab| {
-            tab.worker.is_some() && tab.profile.as_ref().is_some_and(|p| p.id == profile.id)
+            (tab.worker.is_some() || tab.busy) && tab.profile.as_ref().is_some_and(|p| p.id == profile.id)
         }) {
             self.message(
                 "Disconnect tabs using this connection before deleting it.",
@@ -533,6 +533,12 @@ impl Workbench {
                 this.storage_busy = false;
                 match result { Ok(remaining) => {
                     this.profiles.retain(|profile| profile.id != id); this.selected_profile = this.profiles.first().map(|p| p.id.clone());
+                    for tab in &mut this.tabs {
+                        if tab.profile.as_ref().is_some_and(|profile| profile.id == id) {
+                            tab.profile = None;
+                            tab.status = "Connection removed · SQL is preserved. Choose a connection before executing.".into();
+                        }
+                    }
                     this.message(if remaining == 0 { "Connection deleted" } else { "Profile deleted; OS credential deletion remains pending. Retry cleanup in settings." }, remaining > 0, cx);
                 }, Err(error) => this.message(error.to_string(), true, cx) }
             });
@@ -1731,6 +1737,7 @@ impl Workbench {
         if tab.worker.is_none() && !tab.busy {
             self.tabs.retain(|tab| tab.id != id);
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
+            self.focus_query(window, cx);
             self.continue_quit(window, cx);
             cx.notify();
             return;
