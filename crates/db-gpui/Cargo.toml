@@ -11,5 +11,18 @@ name = "db-workbench"
 path = "src/main.rs"
 
 [dependencies]
+sha2 = "0.10"
 gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter-sql"] }
 db-core = { path = "../db-core" }
+
+[features]
+ui-integration-tests = []
+
+[[test]]
+name = "native_workflow"
+path = "tests/native_workflow.rs"
+harness = false
+required-features = ["ui-integration-tests"]
+
+[dev-dependencies]
+tempfile = "3"

@@ -158,3 +158,7 @@ pgJDBC [공식 설정 안내](https://jdbc.postgresql.org/documentation/setup/)�
 DataGrip의 action/console 흐름, DBeaver의 JDBC driver와 capability별 기능, Oracle Worksheet의 transaction affordance, Postico의 간결한 데이터 탐색 참고점은 기존 R 항목과 유지된다. 초안 복구의 저장 방식·용량·TTL은 참고제품 내부 구현을 추정한 것이 아니라 사용자 SQL유실 우려를 반영한 제품 설계이다.
 
 01의 G-01/T-04/T-12/T-19/T-20 및 ADD-DB/RELIABILITY/THEME → 02의 ADR-015~018 → 이 문서의 공식 근거 순으로 재검토했다. 기존 PostgreSQL-only 문장 검증 표현과 라이브러리 guard 책임의 충돌을 수정했다. Oracle을 단순 미래 옵션으로만 취급하지 않고 사용자 목표의 독립 검증 행으로 승격했다. SQLite에 PG TLS property를 적용하지 않으며 schema-less metadata와 dialect preview를 개발 지시한다. generic/document/graph 범위는 검증 상태와 미지원 경계를 노출한다. 성능 시험의 순서 조정은 기준 삭제가 아니다. 단계4 구현을 계속하고 각 미검증 항목을 NOT_RUN으로 유지한다.
+
+추가 단계5 저장 검토: 메인 리뷰가 지적한 동시 저장 완료 순서 역전은 개발 결함으로 분류했다. 01 T-21→02 ADR-019→기존 SQL 유실 방지 목표를 순서대로 대조해 tab pending, background write 직렬화, content fingerprint 충돌 안내를 구현 지시했다. 이는 참고 제품의 내부 저장 구현을 추정하지 않는 독자 안전성 설계이며 파일 외부 writer 경쟁의 한계도 함께 명시한다.
+
+지속 타이핑의 recovery starvation 검토: idle-only debounce에는 최대 보존 지연이 없다는 설계 누락을 수정했다. 01 최대5초 checkpoint 시험→02 idle/maximum-age 정책→UI 변경 이벤트/저장 완료 이벤트 정합성 순으로 재검토했다. 부모 view의 매 글자 강제 repaint는 구현상의 불필요한 부담으로 분류해 상태 전환 때만 요청한다. 정밀 입력지연 측정의 후순위는 유지한다.

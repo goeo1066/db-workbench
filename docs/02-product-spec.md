@@ -306,3 +306,7 @@ ADR-017: SQL 복구는 실행 이력과 분리한 opt-in plaintext 저장이다.
 ADR-018: System/Light/Dark는 저장된 preference로 복원하며 System일 때 OS appearance 변경을 따른다. SQL token, NULL, disabled action, error, selected cell, modal의 가독성을 native inspection으로 확인한다. 키맵 편집은 유효성/중복을 검사하고 명확한 재시작 적용 안내로 editor 내부 기본 바인딩을 손상하지 않는다.
 
 실사용 안정성 우선순위: 연결→결과→metadata 실제 흐름, dirty/transaction/quit 보호, 마지막 다크 테마 확인 후 정밀 입력지연/RSS/강제종료 복구 시험. GUI thread는 JDBC·파일·SQLite·keyring 작업을 수행하지 않는다. 한 결과는 한 typed buffer만 보유하고 inspector/clipboard 복제는 명시 요청 시 bounded 값에만 수행한다. NoSQL/Graph 전용 UI는 향후 extension capability이고 일반 결과 그리드만으로 지원완료를 주장하지 않는다.
+
+ADR-019 — SQL 저장은 tab별 pending 상태로 중복 시작을 막는다. save 중 Close는 탭을 유지하며 재시도를 안내한다. 로드/저장 시 SHA-256 content fingerprint를 보관하고 파일 작업은 background에서 전역 write mutex를 통해 직렬화한다. 임시 파일 write+flush 뒤 fingerprint를 다시 비교하고 rename한다. 외부 수정/stale tab/존재하는 다른 파일과 충돌하면 기존 파일을 덮어쓰지 않고 Save to another file/Keep editing을 제시한다. 파일 picker 취소나 오류도 pending을 해제하며 탭을 유지한다. 이 방식은 앱 내부 stale overwrite를 막고 일반 외부 편집 충돌을 탐지하나, 비교 직후 rename 직전의 다른 프로세스 경쟁을 모든 OS에서 원자적으로 차단한다고 보장하지 않는다. 읽기/쓰기 모두 20 MiB로 제한하며 잘린 SQL을 저장하지 않는다.
+
+복구 checkpoint 보완: 1초 idle 또는 첫 미보존 수정 후 최대5초 중 먼저 도달한 조건으로 snapshot을 저장한다. 지속 입력으로 저장이 무기한 연기되지 않아야 하며, editor 자체 repaint와 dirty/recovery 상태 전환에 필요한 workspace repaint를 분리한다. 실패는 가시적으로 유지하고 새 편집 또는 사용자 명시 파일저장으로 복구한다.

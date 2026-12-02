@@ -1,13 +1,33 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod actions;
 mod app;
 mod forms;
 mod grid;
 mod parameters;
+mod sql_file;
 
 use app::Workbench;
 use gpui_kit::*;
 
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("--version" | "-V") => {
+            println!("DB Workbench {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Some("--help" | "-h") => {
+            println!(
+                "DB Workbench {}\n\nUsage: db-workbench [--version | --help]\nRun without arguments to open the desktop client.",
+                env!("CARGO_PKG_VERSION")
+            );
+            return;
+        }
+        _ => {}
+    }
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {

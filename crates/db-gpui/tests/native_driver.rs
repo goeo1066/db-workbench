@@ -1,0 +1,598 @@
+// Included only by the native_workflow integration target, never by production.
+const RECOVERY_SQL: &str = "SELECT 'recovered 한글 🦀' AS saved_draft";
+
+struct NativeHarness {
+    handle: AnyWindowHandle,
+    view: Entity<Workbench>,
+}
+impl NativeHarness {
+    fn update<R>(
+        &self,
+        cx: &mut AsyncApp,
+        f: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) -> R,
+    ) -> Result<R, String> {
+        self.handle
+            .update(cx, |_, window, cx| {
+                let result = self.view.update(cx, |view, cx| f(view, window, cx));
+                result
+            })
+            .map_err(|error| error.to_string())
+    }
+    async fn wait(
+        &self,
+        cx: &mut AsyncApp,
+        label: &str,
+        mut predicate: impl FnMut(&Workbench, &App) -> bool,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(25);
+        loop {
+            if self.update(cx, |view, _, cx| predicate(view, cx))? {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                let status = self.update(cx, |view, _, _| {
+                    format!(
+                        "{}; {}",
+                        view.status,
+                        view.active_tab()
+                            .map(|tab| format!(
+                                "{}; busy={}; close-intent={}; core={:?}",
+                                tab.status,
+                                tab.busy,
+                                tab.close_when_idle,
+                                tab.worker.as_ref().map(|worker| (
+                                    worker.state(),
+                                    worker.is_busy(),
+                                    worker.is_closed()
+                                ))
+                            ))
+                            .unwrap_or_else(|| "no tab".into())
+                    )
+                })?;
+                return Err(format!("Timeout: {label}; {status}"));
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(25))
+                .await;
+        }
+    }
+    async fn action(&self, cx: &mut AsyncApp, action: impl Action) -> Result<(), String> {
+        cx.background_executor()
+            .timer(Duration::from_millis(60))
+            .await;
+        self.handle
+            .update(cx, |_, window, cx| {
+                // A directly launched test process can be occluded by the host
+                // application, suppressing display-link callbacks. Paint exactly
+                // one frame at the input boundary, never inside the polling loop.
+                window.draw(cx).clear(cx);
+                window.dispatch_action(Box::new(action), cx)
+            })
+            .map_err(|e| e.to_string())?;
+        cx.background_executor()
+            .timer(Duration::from_millis(40))
+            .await;
+        self.update(cx, |_, _, _| ())
+    }
+    fn edit_sql(&self, cx: &mut AsyncApp, sql: &str) -> Result<(), String> {
+        self.update(cx, |view, window, cx| {
+            let editor = view.active_tab().expect("tab").editor.clone();
+            let length = editor.read(cx).value().encode_utf16().count();
+            editor.focus_handle(cx).focus(window, cx);
+            // Public native text-input protocol, including editor Change/undo events.
+            let mut handler = ElementInputHandler::new(window.bounds(), editor);
+            handler.replace_text_in_range(Some(0..length), sql, window, cx);
+        })
+    }
+    async fn sql(&self, cx: &mut AsyncApp, sql: &str) -> Result<(), String> {
+        self.edit_sql(cx, sql)?;
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+        self.action(cx, ExecuteQuery).await?;
+        self.wait(cx, "query completed", |view, _| {
+            view.active_tab().is_some_and(|tab| !tab.busy)
+        })
+        .await?;
+        self.update(cx, |view, _, _| {
+            let tab = view.active_tab().unwrap();
+            if tab.error {
+                Err(format!("Query failed: {}", tab.status))
+            } else {
+                Ok(())
+            }
+        })?
+    }
+    fn rows(&self, cx: &mut AsyncApp) -> Result<Vec<Vec<jdbc::Value>>, String> {
+        self.update(cx, |view, _, cx| {
+            view.active_tab()
+                .unwrap()
+                .grid
+                .read(cx)
+                .delegate()
+                .buffer
+                .rows()
+                .to_vec()
+        })
+    }
+}
+
+fn require(condition: bool, message: &str) -> Result<(), String> {
+    if condition {
+        Ok(())
+    } else {
+        Err(message.to_owned())
+    }
+}
+
+async fn input_protocol(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), String> {
+    use gpui_kit::component::input::{Redo, Search, Undo};
+    h.edit_sql(cx, "A🦀Z")?;
+    h.update(cx, |view, window, cx| -> Result<(), String> {
+        let editor = view.active_tab().unwrap().editor.clone();
+        let mut handler = ElementInputHandler::new(window.bounds(), editor.clone());
+        let mut adjusted = None;
+        require(handler.text_for_range(1..3, &mut adjusted, window, cx).as_deref() == Some("🦀"), "UTF-16 emoji range did not preserve the surrogate pair")?;
+        for (index, preedit) in ["ㅎ", "하", "한", "한글"].into_iter().enumerate() {
+            handler.replace_and_mark_text_in_range((index == 0).then_some(1..3), preedit, Some(preedit.encode_utf16().count()..preedit.encode_utf16().count()), window, cx);
+            require(editor.read(cx).value().as_ref() == format!("A{preedit}Z"), "Korean marked text accumulated instead of replacing preedit")?;
+            require(editor.read(cx).is_composing(), "Editor did not mark IME composition active")?;
+        }
+        handler.unmark_text(window, cx);
+        require(!editor.read(cx).is_composing() && handler.marked_text_range(window, cx).is_none(), "Unmark did not end composition")?;
+        Ok(())
+    })??;
+    h.action(cx, Undo).await?;
+    require(h.update(cx, |view, _, cx| view.active_tab().unwrap().editor.read(cx).value().as_ref() == "A🦀Z")?, "Composition undo did not restore the original emoji")?;
+    h.action(cx, Redo).await?;
+    require(h.update(cx, |view, _, cx| view.active_tab().unwrap().editor.read(cx).value().as_ref() == "A한글Z")?, "Composition redo did not restore committed Korean")?;
+    h.action(cx, Search).await?;
+    require(h.update(cx, |view, _, cx| view.active_tab().unwrap().editor.read(cx).search_session().open)?, "Editor Find action did not open search")?;
+    h.update(cx, |view, window, cx| {
+        let editor = view.active_tab().unwrap().editor.clone();
+        editor.update(cx, |editor, cx| editor.close_search(cx));
+        editor.focus_handle(cx).focus(window, cx);
+    })?;
+    println!("PASS native editor protocol Korean composition, UTF-16 emoji, Undo/Redo and Find (not OS IME)");
+    Ok(())
+}
+
+async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Result<(), String> {
+    eprintln!("STAGE native task entered");
+    h.wait(cx, "workspace loaded", |view, _| !view.storage_busy)
+        .await?;
+    if phase == "flow" {
+        eprintln!("STAGE workspace loaded");
+        h.action(cx, NewConnection).await?;
+        h.update(cx, |view, window, cx| {
+            view.form.as_mut().unwrap().apply_example(
+                "jdbc:sqlite::memory:",
+                "org.sqlite.JDBC",
+                window,
+                cx,
+            )
+        })?;
+        let jar =
+            std::env::var("DB_WORKBENCH_TEST_SQLITE_JAR").map_err(|_| "Missing SQLite JAR")?;
+        let state =
+            std::env::var("DB_WORKBENCH_STATE_DIR").map_err(|_| "Missing isolated state dir")?;
+        let url = format!("jdbc:sqlite:{state}/workflow.sqlite");
+        h.update(cx, |view, window, cx| {
+            let form = view.form.as_ref().expect("NewConnection action opens form");
+            for (field, text) in [
+                (&form.name, "SQLite native workflow"),
+                (&form.url, url.as_str()),
+                (&form.class, "org.sqlite.JDBC"),
+                (&form.user, ""),
+            ] {
+                let length = field.read(cx).value().encode_utf16().count();
+                field.focus_handle(cx).focus(window, cx);
+                let mut handler = ElementInputHandler::new(window.bounds(), field.clone());
+                handler.replace_text_in_range(Some(0..length), text, window, cx);
+            }
+            let length = form.jars.read(cx).value().encode_utf16().count();
+            form.jars.focus_handle(cx).focus(window, cx);
+            let mut handler = ElementInputHandler::new(window.bounds(), form.jars.clone());
+            handler.replace_text_in_range(Some(0..length), &jar, window, cx);
+        })?;
+        // Save button's production controller; no alternate data/worker path.
+        h.update(cx, |view, window, cx| view.save_connection(window, cx))?;
+        h.wait(cx, "profile saved", |view, _| {
+            !view.storage_busy && view.form.is_none()
+        })
+        .await?;
+        require(
+            h.update(cx, |view, _, _| {
+                view.profiles.len() == 1 && view.profiles[0].dialect() == jdbc::SqlDialect::SQLite
+            })?,
+            "SQLite profile was not persisted",
+        )?;
+        println!("PASS native profile inputs and background JAR/store registration");
+        h.action(cx, Connect).await?;
+        h.wait(cx, "SQLite connected", |view, _| {
+            view.active_tab().is_some_and(|tab| {
+                !tab.busy
+                    && tab.worker.is_some()
+                    && tab.state.connection == jdbc::ConnectionState::Ready
+            })
+        })
+        .await?;
+        println!("PASS native Connect action → core actor → real JVM SQLite");
+        input_protocol(&h, cx).await?;
+        h.sql(
+            cx,
+            "CREATE TABLE e2e_items (id INTEGER PRIMARY KEY, value TEXT)",
+        )
+        .await?;
+        h.sql(cx, "INSERT INTO e2e_items VALUES (1, '한글')")
+            .await?;
+        h.sql(cx, "SELECT id, value, NULL AS missing FROM e2e_items")
+            .await?;
+        let rows = h.rows(cx)?;
+        require(
+            rows.len() == 1
+                && rows[0].len() == 3
+                && matches!(&rows[0][1], jdbc::Value::Text(value) if value == "한글")
+                && matches!(rows[0][2], jdbc::Value::Null),
+            "Typed query grid mismatch",
+        )?;
+        require(
+            h.update(cx, |view, _, _| view.active_tab().unwrap().dirty)?,
+            "Native editor Change event did not mark SQL dirty",
+        )?;
+        println!("PASS native SQL input, Execute action, typed grid and Unicode/NULL");
+        h.update(cx, |view, _, cx| {
+            view.metadata(MetadataTarget::Tables(String::new()), cx)
+        })?;
+        h.wait(cx, "table metadata", |view, _| {
+            view.active_tab().is_some_and(|tab| {
+                !tab.busy && tab.tables.iter().any(|(name, _)| name == "e2e_items")
+            })
+        })
+        .await?;
+        h.update(cx, |view, _, cx| {
+            view.metadata(
+                MetadataTarget::Columns(String::new(), "e2e_items".into()),
+                cx,
+            )
+        })?;
+        h.wait(cx, "column metadata", |view, _| {
+            view.active_tab()
+                .is_some_and(|tab| !tab.busy && tab.has_result)
+        })
+        .await?;
+        require(
+            h.rows(cx)?.len() == 2,
+            "Column metadata did not contain two columns",
+        )?;
+        println!("PASS lazy table/column metadata through real worker");
+        eprintln!("STAGE entering manual transaction");
+        h.update(cx, |view, window, cx| view.toggle_auto_commit(window, cx))?;
+        h.wait(cx, "manual transaction", |view, _| {
+            view.active_tab().is_some_and(|tab| {
+                !tab.busy && tab.state.transaction == jdbc::TransactionState::ManualIdle
+            })
+        })
+        .await?;
+        h.sql(cx, "INSERT INTO e2e_items VALUES (2, 'must rollback')")
+            .await?;
+        h.action(cx, Disconnect).await?;
+        require(
+            h.update(cx, |_, window, cx| window.has_active_dialog(cx))?,
+            "Pending transaction did not show a close dialog",
+        )?;
+        h.update(cx, |view, window, cx| {
+            window.close_dialog(cx);
+            let id = view.active_tab().unwrap().id;
+            view.resolve_and_close(id, false, false, cx);
+        })?;
+        h.wait(cx, "rollback and disconnect", |view, _| {
+            view.active_tab()
+                .is_some_and(|tab| !tab.busy && tab.worker.is_none())
+        })
+        .await?;
+        h.action(cx, Connect).await?;
+        h.wait(cx, "reconnect", |view, _| {
+            view.active_tab()
+                .is_some_and(|tab| !tab.busy && tab.worker.is_some())
+        })
+        .await?;
+        h.sql(cx, "SELECT count(*) AS n FROM e2e_items").await?;
+        let rows = h.rows(cx)?;
+        require(
+            rows.len() == 1 && matches!(rows[0][0], jdbc::Value::Int32(1) | jdbc::Value::Int64(1)),
+            "Rollback-close persisted the uncommitted row",
+        )?;
+        println!("PASS pending-transaction dialog and rollback-close/reconnect");
+        h.action(cx, Disconnect).await?;
+        h.wait(cx, "final disconnect", |view, _| {
+            view.active_tab()
+                .is_some_and(|tab| !tab.busy && tab.worker.is_none())
+        })
+        .await?;
+        let sql_path = PathBuf::from(&state).join("saved-query.sql");
+        h.edit_sql(cx, "SELECT 10")?;
+        h.update(cx, |view, window, cx| {
+            let tab = view.active_tab_mut().unwrap();
+            tab.path = Some(sql_path.clone());
+            tab.file_version = None;
+            view.save_sql(false, window, cx);
+            require(
+                view.active_tab().unwrap().save_pending,
+                "First save did not become pending",
+            )
+            .unwrap();
+            let editor = view.active_tab().unwrap().editor.clone();
+            let len = editor.read(cx).value().encode_utf16().count();
+            let mut handler = ElementInputHandler::new(window.bounds(), editor);
+            handler.replace_text_in_range(Some(0..len), "SELECT 20", window, cx);
+            view.save_sql(false, window, cx);
+            let id = view.active_tab().unwrap().id;
+            view.request_close_tab(id, window, cx);
+            require(view.tabs.len() == 1, "Close during save discarded tab").unwrap();
+        })?;
+        h.wait(cx, "first SQL snapshot saved", |view, _| {
+            !view.active_tab().unwrap().save_pending
+        })
+        .await?;
+        require(
+            std::fs::read_to_string(&sql_path).map_err(|e| e.to_string())? == "SELECT 10",
+            "Concurrent save overwrote the in-flight snapshot",
+        )?;
+        require(
+            h.update(cx, |view, _, _| view.active_tab().unwrap().dirty)?,
+            "Newer edit lost its dirty state",
+        )?;
+        h.action(cx, SaveQuery).await?;
+        h.wait(cx, "latest SQL saved", |view, _| {
+            !view.active_tab().unwrap().save_pending
+        })
+        .await?;
+        require(
+            std::fs::read_to_string(&sql_path).map_err(|e| e.to_string())? == "SELECT 20",
+            "Latest SQL did not save after pending completed",
+        )?;
+        std::fs::write(&sql_path, "SELECT external").map_err(|e| e.to_string())?;
+        h.edit_sql(cx, "SELECT my_edits")?;
+        h.action(cx, SaveQuery).await?;
+        h.wait(cx, "external edit conflict", |view, _| {
+            !view.active_tab().unwrap().save_pending
+        })
+        .await?;
+        require(
+            h.update(cx, |_, window, cx| window.has_active_dialog(cx))?,
+            "External modification did not show conflict dialog",
+        )?;
+        require(
+            std::fs::read_to_string(&sql_path).map_err(|e| e.to_string())? == "SELECT external",
+            "External file was overwritten",
+        )?;
+        h.update(cx, |_, window, cx| window.close_dialog(cx))?;
+        println!("PASS pending SQL saves, close protection and external-file conflict dialog");
+        h.edit_sql(cx, RECOVERY_SQL)?;
+        h.wait(cx, "recovery persisted", |view, _| {
+            view.active_tab().is_some_and(|tab| {
+                tab.dirty
+                    && tab.recovery_revision > 0
+                    && tab.persisted_revision == tab.recovery_revision
+                    && !tab.recovery_failed
+            })
+        })
+        .await?;
+        h.action(cx, CloseQuery).await?;
+        require(
+            h.update(cx, |view, window, cx| {
+                view.tabs.len() == 1 && window.has_active_dialog(cx)
+            })?,
+            "Dirty close did not preserve tab and prompt",
+        )?;
+        println!("PASS dirty-close dialog; draft persisted before abrupt process exit");
+        // Intentional process exit: skips view Drop and graceful close. The parent
+        // launches a different process to prove disk reconstruction, not a mock.
+        std::fs::write(
+            PathBuf::from(std::env::var_os("DB_WORKBENCH_STATE_DIR").unwrap()).join("flow.done"),
+            "passed",
+        )
+        .unwrap();
+        std::process::exit(0);
+    }
+    require(
+        h.update(cx, |view, _, cx| {
+            view.tabs.iter().any(|tab| {
+                tab.editor.read(cx).value().as_ref() == RECOVERY_SQL
+                    && tab.dirty
+                    && tab.worker.is_none()
+            })
+        })?,
+        "Restart did not recover SQL without a DB session",
+    )?;
+    println!("PASS fresh process recovered exact SQL with no automatic connection");
+    if phase == "restore" {
+        h.update(cx, |view, window, cx| {
+            eprintln!("FOCUS editor={} root={} available={} root_available={}", view.active_tab().unwrap().editor.focus_handle(cx).is_focused(window), view.focus.is_focused(window), window.is_action_available(&ShowSettings, cx), window.is_action_available_in(&ShowSettings, &view.focus));
+            for tab in &view.tabs { eprintln!("TAB {} bounds={:?} available={}", tab.id, tab.editor.read(cx).input_bounds(), window.is_action_available_in(&ShowSettings, &tab.editor.focus_handle(cx))); }
+            view.focus_query(window, cx);
+        })?;
+        h.action(cx, ShowSettings).await?;
+        h.wait(cx, "settings action opened pane", |view, _| {
+            view.settings.is_some()
+        })
+        .await?;
+        h.update(cx, |view, window, cx| view.save_settings(window, cx))?;
+        h.wait(cx, "settings with disabled shortcuts", |view, _| {
+            !view.storage_busy && view.settings.is_none()
+        })
+        .await?;
+        let keys = cx
+            .background_spawn(async { Store::open_default()?.keybindings() })
+            .await
+            .map_err(|error| error.to_string())?;
+        require(
+            keys.values().any(String::is_empty),
+            "Disabled shortcuts were not preserved",
+        )?;
+        println!("PASS atomic settings save with unassigned shortcuts");
+        h.action(cx, ToggleTheme).await?;
+        h.wait(cx, "dark theme applied", |view, cx| {
+            view.preferences.theme == core::Theme::Dark && cx.theme().is_dark()
+        })
+        .await?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let saved = cx
+                .background_spawn(async { Store::open_default()?.preferences() })
+                .await
+                .map_err(|e| e.to_string())?;
+            if saved.theme == core::Theme::Dark {
+                break;
+            }
+            require(Instant::now() < deadline, "Dark theme was not persisted")?;
+            cx.background_executor()
+                .timer(Duration::from_millis(30))
+                .await;
+        }
+        println!("PASS final dark-mode action and persisted preference");
+    } else {
+        require(
+            h.update(cx, |view, _, cx| {
+                view.preferences.theme == core::Theme::Dark && cx.theme().is_dark()
+            })?,
+            "Dark theme did not restore in fresh native window",
+        )?;
+        println!("PASS dark mode restored on another process launch");
+    }
+    std::fs::write(
+        PathBuf::from(std::env::var_os("DB_WORKBENCH_STATE_DIR").unwrap())
+            .join(format!("{phase}.done")),
+        "passed",
+    )
+    .map_err(|error| error.to_string())?;
+    h.handle
+        .update(cx, |_, window, _| window.remove_window())
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn native_test_main() {
+    let phase = std::env::args().skip_while(|arg| arg != "--phase").nth(1);
+    if let Some(phase) = phase {
+        if phase == "flow" {
+            let prefs = Preferences {
+                recovery_enabled: true,
+                theme: core::Theme::Light,
+                ..Preferences::default()
+            };
+            Store::open_default()
+                .expect("isolated store")
+                .save_preferences(&prefs)
+                .expect("fixture preferences");
+        }
+        let succeeded = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let result = succeeded.clone();
+        gpui_kit::application()
+            .with_assets(gpui_kit::assets::Assets)
+            .with_quit_mode(QuitMode::Explicit)
+            .run(move |cx| {
+                eprintln!("STAGE application run callback");
+                gpui_kit::init(cx);
+                let bounds = Bounds {
+                    origin: Point::default(),
+                    size: size(px(1600.), px(1200.)),
+                };
+                let (handle, view) = gpui_kit::open_window(
+                    WindowOptions {
+                        show: true,
+                        focus: true,
+                        titlebar: Some(TitlebarOptions {
+                            title: Some("DB Workbench · automated SQLite fixtures".into()),
+                            ..Default::default()
+                        }),
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        ..Default::default()
+                    },
+                    cx,
+                    |window, cx| cx.new(|cx| Workbench::new(window, cx)),
+                )
+                .expect("native test window");
+                cx.activate(true);
+                eprintln!("STAGE native window created");
+                cx.spawn(async move |cx| {
+                    match native_case(NativeHarness { handle, view }, phase, cx).await {
+                        Ok(()) => {
+                            result.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        Err(error) => {
+                            eprintln!("FAIL native workflow: {error}");
+                            std::process::exit(1);
+                        }
+                    }
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            });
+        if !succeeded.load(std::sync::atomic::Ordering::SeqCst) {
+            std::process::exit(1);
+        }
+        return;
+    }
+    for name in [
+        "DB_WORKBENCH_JAVA",
+        "DB_WORKBENCH_WORKER",
+        "DB_WORKBENCH_TEST_SQLITE_JAR",
+    ] {
+        let path = PathBuf::from(
+            std::env::var_os(name)
+                .unwrap_or_else(|| panic!("Set {name} to an absolute test dependency path")),
+        );
+        assert!(
+            path.is_absolute() && path.is_file(),
+            "{name} must identify an existing absolute file"
+        );
+    }
+    let root = std::env::temp_dir().join(format!(
+        "db-workbench-native-e2e-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&root).expect("isolated test directory");
+    for phase in ["flow", "restore", "verify-theme"] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--phase", phase])
+            .env("DB_WORKBENCH_STATE_DIR", &root)
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
+            .spawn()
+            .expect("native phase child");
+        let deadline = Instant::now() + Duration::from_secs(240);
+        loop {
+            if child.try_wait().expect("poll child").is_some() {
+                break;
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!(
+                    "Native phase {phase} timed out; state retained at {}",
+                    root.display()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let output = child.wait_with_output().expect("phase output");
+        print!("{}", String::from_utf8_lossy(&output.stdout));
+        if !output.status.success() || !root.join(format!("{phase}.done")).is_file() {
+            eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+            panic!(
+                "Native phase {phase} failed; state retained at {}",
+                root.display()
+            );
+        }
+    }
+    println!(
+        "PASS native workflow suite; isolated evidence: {}",
+        root.display()
+    );
+}

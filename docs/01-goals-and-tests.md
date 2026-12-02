@@ -261,3 +261,9 @@ schema/table/view/column/PK/nullable 목록을 실제 JDBC 메타데이터와 �
 각 PG major/Oracle 대상/SQLite에 실제 DB 버전·driver 버전·Java·OS·시험별 PASS/FAIL/NOT_RUN을 남긴다. 동일 JAR 등록 경로와 독립 worker 구조로 연결, SELECT, prepared parameter, 정확한 숫자/NULL/문자열, update count, metadata, commit/rollback, cancel/timeout, close를 시험한다. SQLite는 로컬 파일과 두 독립 연결의 잠금/transaction 의미를 검증하고 PG TLS 옵션을 전달하지 않는다. Oracle은 Thin URL/TCPS와 FETCH FIRST를 검증한다. driver가 제공하지 않는 capability는 Unsupported로 표시하고 빈 데이터로 오인시키지 않는다. NoSQL/GraphDB는 JDBC SQL/tabular view가 실제 제공될 때만 이 경로를 재사용한다. document/graph 전용 편집·시각화·Cypher/Gremlin 실행은 별도 확장 설계와 시험 없이는 지원 표시하지 않는다.
 
 T-12 추가 합격 조건: opt-in 전 SQL 원문 없음; 활성화 후 debounce 저장; 강제종료 후 SQL만 복원; 연결/실행/transaction 자동복원 없음; 4 MiB/탭·32 MiB/128탭 제한과 TTL; 비활성화/명시 저장·폐기 후 draft 제거; 쓰기 실패가 화면에 보이며 원문 탭이 유지됨.
+
+### T-21 — SQL 파일 저장 충돌과 실패 보호 (실사용 신뢰성 필수)
+
+같은 탭에서 저장을 연속 호출해도 동시에 두 파일 교체를 시작하지 않는다. 저장 도중 추가 편집은 dirty로 남고, 저장 완료 전에 탭/앱 종료가 원문을 버리지 않는다. 두 탭이 같은 파일을 열어 한쪽이 저장한 뒤 다른 탭이 저장하면 stale fingerprint를 감지하고 최신 파일을 보존한다. 외부 프로세스 수정, 파일 삭제, 쓰기 실패, 20 MiB 초과를 각각 검증한다. 충돌 대화상자는 기존 디스크 내용과 편집 내용을 유지하고 다른 파일로 저장/계속 편집을 제공한다. 파일 비교와 rename 사이의 임의 외부 writer 경쟁은 OS 공통 원자적 CAS가 없으므로 완전 방지를 주장하지 않는다.
+
+복구 checkpoint 보완: 1초 idle 또는 첫 미보존 수정 후 최대5초 중 먼저 도달한 조건으로 snapshot을 저장한다. 지속 입력으로 저장이 무기한 연기되지 않아야 하며, editor 자체 repaint와 dirty/recovery 상태 전환에 필요한 workspace repaint를 분리한다. 실패는 가시적으로 유지하고 새 편집 또는 사용자 명시 파일저장으로 복구한다.
