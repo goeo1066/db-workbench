@@ -231,6 +231,9 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     eprintln!("STAGE native task entered");
     h.wait(cx, "workspace loaded", |view, _| !view.storage_busy)
         .await?;
+    if phase == "stability" || phase == "stability-restore" {
+        return stability_case(&h, cx, phase == "stability-restore").await;
+    }
     if phase == "flow" {
         eprintln!("STAGE workspace loaded");
         h.action(cx, NewConnection).await?;
@@ -780,6 +783,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
 pub fn native_test_main() {
     let phase = std::env::args().skip_while(|arg| arg != "--phase").nth(1);
     if let Some(phase) = phase {
+        if phase == "stability" {
+            prepare_stability().expect("isolated stability fixtures");
+        }
+        let background_stability = phase.starts_with("stability");
         if phase == "flow" {
             let prefs = Preferences {
                 recovery_enabled: true,
@@ -807,7 +814,7 @@ pub fn native_test_main() {
                 let (handle, view) = gpui_kit::open_window(
                     WindowOptions {
                         show: true,
-                        focus: true,
+                        focus: !background_stability,
                         titlebar: Some(TitlebarOptions {
                             title: Some("DB Workbench · automated SQLite fixtures".into()),
                             ..Default::default()
@@ -819,7 +826,7 @@ pub fn native_test_main() {
                     |window, cx| cx.new(|cx| Workbench::new(window, cx)),
                 )
                 .expect("native test window");
-                cx.activate(true);
+                if !background_stability { cx.activate(true); }
                 eprintln!("STAGE native window created");
                 cx.spawn(async move |cx| {
                     match native_case(NativeHarness { handle, view }, phase, cx).await {
