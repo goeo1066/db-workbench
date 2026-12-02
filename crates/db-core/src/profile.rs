@@ -120,19 +120,19 @@ fn validation(message: &str) -> CoreError {
 }
 fn public_property(name: &str) -> bool {
     matches!(
-        name.to_ascii_lowercase().as_str(),
+        name,
         "sslmode"
             | "sslrootcert"
-            | "connecttimeout"
-            | "sockettimeout"
-            | "applicationname"
-            | "currentschema"
-            | "tcpkeepalive"
-            | "readtimeout"
-            | "logintimeout"
-            | "assumeminserverversion"
-            | "defaultrowfetchsize"
-            | "preferquerymode"
+            | "connectTimeout"
+            | "socketTimeout"
+            | "ApplicationName"
+            | "currentSchema"
+            | "tcpKeepAlive"
+            | "readTimeout"
+            | "loginTimeout"
+            | "assumeMinServerVersion"
+            | "defaultRowFetchSize"
+            | "preferQueryMode"
     )
 }
 impl Profile {
@@ -146,45 +146,22 @@ impl Profile {
         if self.username.len() > 512 || self.jdbc_url.len() > 8192 {
             return Err(validation("Connection field is too long"));
         }
-        if !self.jdbc_url.starts_with("jdbc:postgresql://") {
-            return Err(validation(
-                "Only PostgreSQL network JDBC URLs are currently supported",
-            ));
-        }
-        let url = url::Url::parse(self.jdbc_url.trim_start_matches("jdbc:"))
-            .map_err(|_| validation("Invalid PostgreSQL JDBC URL"))?;
-        if url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(validation(
-                "Use separate credential fields; JDBC URL userinfo and fragments are not stored",
-            ));
-        }
-        for (key, value) in url.query_pairs() {
-            if !public_property(&key) || value.len() > 8192 {
-                return Err(validation(
-                    "URL contains an unsupported or sensitive property. Use dedicated fields.",
-                ));
-            }
-        }
-        for (key, value) in &self.public_properties {
-            if !public_property(key) || value.len() > 8192 {
-                return Err(validation(
-                    "Only documented non-secret JDBC properties can be stored in profiles",
-                ));
-            }
-        }
+        self.validate_endpoint()?;
         if !(1..=120).contains(&self.connect_timeout_secs) || self.query_timeout_secs > 86400 {
             return Err(validation(
                 "Connection timeout must be 1–120 seconds; query timeout 0–86400 seconds",
             ));
         }
-        if self.driver_class != "org.postgresql.Driver" {
-            return Err(validation(
-                "This release validates org.postgresql.Driver only",
-            ));
+        if self.driver_class.len() > 512
+            || !self.driver_class.split('.').all(|segment| {
+                let mut chars = segment.chars();
+                chars
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_' || ch == '$')
+                    && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$')
+            })
+        {
+            return Err(validation("Enter a fully qualified JDBC driver class name"));
         }
         if self.driver_jars.is_empty() || self.driver_jars.len() > 8 {
             return Err(validation("Register 1–8 JDBC driver JARs"));
@@ -194,11 +171,118 @@ impl Profile {
                 return Err(validation("Driver registration is missing its SHA-256"));
             }
         }
-        if !matches!(
-            self.ssl_mode().as_str(),
-            "disable" | "allow" | "prefer" | "require" | "verify-ca" | "verify-full"
-        ) {
+        if self.dialect() == jdbc::SqlDialect::PostgreSql
+            && !matches!(
+                self.ssl_mode().as_str(),
+                "disable" | "allow" | "prefer" | "require" | "verify-ca" | "verify-full"
+            )
+        {
             return Err(validation("Unknown PostgreSQL TLS mode"));
+        }
+        Ok(())
+    }
+    pub fn dialect(&self) -> jdbc::SqlDialect {
+        jdbc::SqlDialect::from_jdbc_url(&self.jdbc_url)
+    }
+    fn validate_endpoint(&self) -> CoreResult<()> {
+        use jdbc::SqlDialect::*;
+        let input = self
+            .jdbc_url
+            .strip_prefix("jdbc:")
+            .ok_or_else(|| validation("A JDBC URL must start with jdbc:"))?;
+        if input.chars().any(char::is_control) || self.public_properties.len() > 32 {
+            return Err(validation("Invalid JDBC URL or too many properties"));
+        }
+        let dialect = self.dialect();
+        let url = match dialect {
+            SQLite => {
+                let file = input.strip_prefix("sqlite:").unwrap_or_default();
+                if file != ":memory:"
+                    && (!Path::new(file).is_absolute() || file.contains(['?', '#']))
+                {
+                    return Err(validation(
+                        "Choose an absolute SQLite file path or :memory:",
+                    ));
+                }
+                None
+            }
+            Oracle => {
+                let tail = input.strip_prefix("oracle:thin:@").ok_or_else(|| {
+                    validation("Enter an Oracle Thin URL with separate credentials")
+                })?;
+                let network = if let Some(tail) = tail.strip_prefix("//") {
+                    format!("tcp://{tail}")
+                } else {
+                    tail.to_owned()
+                };
+                let url = url::Url::parse(&network)
+                    .map_err(|_| validation("Enter an Oracle TCP or TCPS host and service name"))?;
+                if !matches!(url.scheme(), "tcp" | "tcps")
+                    || url.path().trim_matches('/').is_empty()
+                {
+                    return Err(validation(
+                        "Enter an Oracle TCP or TCPS host and service name",
+                    ));
+                }
+                Some(url)
+            }
+            PostgreSql | Generic => {
+                let url = url::Url::parse(input).map_err(|_| {
+                    validation("Enter a network JDBC URL with separate credentials")
+                })?;
+                if !input.starts_with(&format!("{}://", url.scheme())) {
+                    return Err(validation("Use a JDBC host URL with separate credentials"));
+                }
+                Some(url)
+            }
+        };
+        let allowed = |key: &str| match dialect {
+            PostgreSql => public_property(key),
+            SQLite => matches!(key, "busy_timeout" | "foreign_keys" | "journal_mode"),
+            Oracle => matches!(
+                key,
+                "oracle.net.CONNECT_TIMEOUT"
+                    | "oracle.jdbc.ReadTimeout"
+                    | "oracle.net.ssl_server_dn_match"
+            ),
+            Generic => matches!(key, "enableSQLTranslation"),
+        };
+        if let Some(url) = url {
+            if url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.fragment().is_some()
+                || url.path().contains([';', '@'])
+            {
+                return Err(validation(
+                    "Enter the host and database separately from credentials and properties",
+                ));
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for (key, value) in url.query_pairs() {
+                if !allowed(&key) || value.len() > 8192 || !seen.insert(key.to_ascii_lowercase()) {
+                    return Err(validation(
+                        "Remove duplicate, sensitive or unsupported JDBC URL properties",
+                    ));
+                }
+                if let Some((_, explicit)) = self
+                    .public_properties
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+                    && explicit != value.as_ref()
+                {
+                    return Err(validation(
+                        "A JDBC URL property conflicts with its connection field",
+                    ));
+                }
+            }
+        }
+        for (key, value) in &self.public_properties {
+            if !allowed(key) || value.len() > 8192 || value.chars().any(char::is_control) {
+                return Err(validation(
+                    "Only documented non-secret properties for this driver may be stored",
+                ));
+            }
         }
         Ok(())
     }
@@ -234,11 +318,17 @@ impl Profile {
             jar.verify()?;
         }
         let mut properties = self.public_properties.clone();
-        properties
-            .entry("sslmode".into())
-            .or_insert_with(|| "verify-full".into());
-        properties.insert("user".into(), self.username.clone());
-        properties.insert("password".into(), password.to_owned());
+        if self.dialect() == jdbc::SqlDialect::PostgreSql {
+            properties
+                .entry("sslmode".into())
+                .or_insert_with(|| "verify-full".into());
+        }
+        if !self.username.is_empty() {
+            properties.insert("user".into(), self.username.clone());
+        }
+        if !password.is_empty() || !self.username.is_empty() {
+            properties.insert("password".into(), password.to_owned());
+        }
         Ok((
             jdbc::DriverConfig {
                 jars: self
@@ -266,14 +356,32 @@ pub fn quote_identifier(identifier: &str) -> CoreResult<String> {
     Ok(format!("\"{}\"", identifier.replace('"', "\"\"")))
 }
 pub fn table_preview_sql(schema: &str, table: &str, limit: u32) -> CoreResult<String> {
+    preview_sql(jdbc::SqlDialect::PostgreSql, Some(schema), table, limit)
+}
+pub fn preview_sql(
+    dialect: jdbc::SqlDialect,
+    schema: Option<&str>,
+    table: &str,
+    limit: u32,
+) -> CoreResult<String> {
     if !(1..=10000).contains(&limit) {
         return Err(validation("Preview row limit must be 1–10000"));
     }
-    Ok(format!(
-        "SELECT * FROM {}.{} LIMIT {limit}",
-        quote_identifier(schema)?,
-        quote_identifier(table)?
-    ))
+    let mut name = quote_identifier(table)?;
+    if let Some(schema) = schema.filter(|s| !s.is_empty()) {
+        name = format!("{}.{}", quote_identifier(schema)?, name);
+    }
+    match dialect {
+        jdbc::SqlDialect::PostgreSql | jdbc::SqlDialect::SQLite => {
+            Ok(format!("SELECT * FROM {name} LIMIT {limit}"))
+        }
+        jdbc::SqlDialect::Oracle => Ok(format!(
+            "SELECT * FROM {name} FETCH FIRST {limit} ROWS ONLY"
+        )),
+        jdbc::SqlDialect::Generic => Err(validation(
+            "This driver has no verified table preview syntax. Open a worksheet to query it.",
+        )),
+    }
 }
 pub fn metadata_exact_pattern(identifier: &str) -> String {
     identifier
