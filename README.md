@@ -2,6 +2,8 @@
 
 DB Workbench is a native desktop SQL client written in Rust. Each worksheet owns a JDBC session in a separate Java process. Open two tabs to work with independent transactions. The sidebar shows connections and database objects, and the result grid loads data a page at a time.
 
+[한국어 사용 안내](docs/QUICKSTART.ko.md)
+
 ## Try a worksheet
 
 1. Open the app and choose **New connection**. Pick **SQLite** for a local worksheet, or **PostgreSQL** for a server.
