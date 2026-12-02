@@ -23,9 +23,14 @@ macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64 개발자 �
 | PostgreSQL | `org.postgresql.Driver` | `jdbc:postgresql://db.example:5432/app` |
 | Oracle Thin | `oracle.jdbc.OracleDriver` | `jdbc:oracle:thin:@//db.example:1521/service` |
 | Oracle TCPS | `oracle.jdbc.OracleDriver` | `jdbc:oracle:thin:@tcps://db.example:2484/service` |
+| Cassandra JDBC full bundle | `com.ing.data.cassandra.jdbc.CassandraDriver` | `jdbc:cassandra://localhost:9042/workbench?localdatacenter=datacenter1` |
 | Neo4j JDBC full bundle | `org.neo4j.jdbc.Neo4jDriver` | `jdbc:neo4j://localhost:7687?enableSQLTranslation=true` |
 
 사용자명과 비밀번호는 전용 필드에 입력한다. PostgreSQL 기본 TLS 모드는 `verify-full`이다. 사설 인증기관을 쓰면 프로필에서 CA 파일 경로를 지정한다. 호스트명은 인증서에 등록된 이름과 일치해야 한다.
+
+Oracle TCPS에서는 인증서와 일치하는 호스트 이름과 서비스 이름을 쓴다. 사설 CA라면 **Oracle TCPS · local CA PEM file**에 접근 가능한 절대 경로를 지정한다. 워크시트에 `SELECT 1 FROM dual`을 입력해 확인할 수 있다.
+
+Cassandra에서는 URL의 `workbench`를 기존 keyspace 이름으로, `datacenter1`을 서버의 로컬 데이터센터 이름으로 바꾼다. 연결 후 `SELECT release_version FROM system.local`로 서버 버전을 확인한다. 실서버에서 검증한 범위는 스칼라 CQL 조회·바인딩·페이지 읽기다. 수동 거래는 지원하지 않는다. [ING Cassandra JDBC 드라이버](https://github.com/ing-bank/cassandra-jdbc-wrapper) · [실제 버전 및 검증 범위](https://github.com/goeo1066/jdbc-for-rust/blob/develop/docs/CASSANDRA.md)
 
 Neo4j의 SQL 변환은 full bundle 드라이버에서 사용한다. `SELECT 1 AS value`로 연결을 확인할 수 있다. 현재 검증 대상은 스칼라 결과와 표 형태의 메타데이터다. Cypher 편집과 그래프 시각화는 후속 범위다. 드라이버는 [pgJDBC](https://jdbc.postgresql.org/download/), [Oracle JDBC](https://www.oracle.com/database/technologies/appdev/jdbc-downloads.html), [Neo4j JDBC](https://neo4j.com/docs/jdbc-manual/current/)에서 확인한다.
 
