@@ -165,3 +165,7 @@ DataGrip의 action/console 흐름, DBeaver의 JDBC driver와 capability별 기�
 DataGrip의 실행 범위와 DBeaver의 DB별 탐색·쿼리 방식을 T-20에 다시 대조했다. Cassandra에서는 JDBC 드라이버가 제공하는 표 형식의 CQL 결과와 메타데이터를 사용할 수 있다. 등록할 드라이버 클래스는 `com.ing.data.cassandra.jdbc.CassandraDriver`이며 데이터 센터를 연결 URL에 명시할 수 있다. 권장 시험은 실제 Cassandra 노드의 값을 읽고 쓰는 것이다. [드라이버 공식 사용법](https://github.com/ing-bank/cassandra-jdbc-wrapper) · [DBeaver Cassandra](https://github.com/dbeaver/dbeaver/wiki/Cassandra) · [Apache Cassandra 실행 안내](https://cassandra.apache.org/doc/latest/cassandra/getting-started/cassandra-quickstart.html)
 
 T-12의 동시 실행 시험과 ADR-019를 검토했다. 프로필은 여러 프로세스가 공유하고 미저장 워크시트는 해당 앱에 귀속된다. 초안의 소유권은 재시작 뒤 충돌과 유실을 방지하기 위한 제품 설계다.
+
+추가 단계5 저장 검토: 메인 리뷰가 지적한 동시 저장 완료 순서 역전은 개발 결함으로 분류했다. 01 T-21→02 ADR-019→기존 SQL 유실 방지 목표를 순서대로 대조해 tab pending, background write 직렬화, content fingerprint 충돌 안내를 구현 지시했다. 이는 참고 제품의 내부 저장 구현을 추정하지 않는 독자 안전성 설계이며 파일 외부 writer 경쟁의 한계도 함께 명시한다.
+
+지속 타이핑의 recovery starvation 검토: idle-only debounce에는 최대 보존 지연이 없다는 설계 누락을 수정했다. 01 최대5초 checkpoint 시험→02 idle/maximum-age 정책→UI 변경 이벤트/저장 완료 이벤트 정합성 순으로 재검토했다. 부모 view의 매 글자 강제 repaint는 구현상의 불필요한 부담으로 분류해 상태 전환 때만 요청한다. 정밀 입력지연 측정의 후순위는 유지한다.

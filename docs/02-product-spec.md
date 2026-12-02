@@ -311,3 +311,7 @@ ADR-018: System/Light/Dark는 저장된 preference로 복원하며 System일 때
 ADR-019. 앱 인스턴스가 각자의 초안을 소유한다. 각 프로세스가 임의 UUID로 만든 빈 잠금 파일을 운영체제에서 독점 잠금한다. 새 탭에는 소유자 UUID와 탭 UUID를 함께 할당한다. 새 앱은 살아 있는 프로세스의 초안을 건너뛰고 잠금이 해제된 프로세스의 초안만 SQLite 트랜잭션에서 새 ID로 이전한다. 이전 형식 ID도 같은 방법으로 한 번 복구한다. 앱이 강제 종료되면 운영체제가 잠금을 해제한다. 초안의 기본 저장 정책과 보존 기간은 ADR-017을 따른다.
 
 ADR-020. Apache Cassandra 연결은 고급 JDBC 프로필과 CQL 중 JDBC가 반환하는 표 형식을 사용한다. 사용자는 full-bundle JAR과 데이터 센터를 지정한다. 일반 SQL과 겹치는 단일 CQL 문장을 검증하고 바인딩해서 전송한다. 드라이버가 수동 트랜잭션을 제공하지 않으면 해당 워크시트에서 Commit, Rollback, 수동 전환을 할 수 없도록 한다. 컬렉션, UDT 및 CQL batch의 편집은 별도 작업이다.
+
+ADR-019 — SQL 저장은 tab별 pending 상태로 중복 시작을 막는다. save 중 Close는 탭을 유지하며 재시도를 안내한다. 로드/저장 시 SHA-256 content fingerprint를 보관하고 파일 작업은 background에서 전역 write mutex를 통해 직렬화한다. 임시 파일 write+flush 뒤 fingerprint를 다시 비교하고 rename한다. 외부 수정/stale tab/존재하는 다른 파일과 충돌하면 기존 파일을 덮어쓰지 않고 Save to another file/Keep editing을 제시한다. 파일 picker 취소나 오류도 pending을 해제하며 탭을 유지한다. 이 방식은 앱 내부 stale overwrite를 막고 일반 외부 편집 충돌을 탐지하나, 비교 직후 rename 직전의 다른 프로세스 경쟁을 모든 OS에서 원자적으로 차단한다고 보장하지 않는다. 읽기/쓰기 모두 20 MiB로 제한하며 잘린 SQL을 저장하지 않는다.
+
+복구 checkpoint 보완: 1초 idle 또는 첫 미보존 수정 후 최대5초 중 먼저 도달한 조건으로 snapshot을 저장한다. 지속 입력으로 저장이 무기한 연기되지 않아야 하며, editor 자체 repaint와 dirty/recovery 상태 전환에 필요한 workspace repaint를 분리한다. 실패는 가시적으로 유지하고 새 편집 또는 사용자 명시 파일저장으로 복구한다.

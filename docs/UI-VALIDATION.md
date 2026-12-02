@@ -108,3 +108,53 @@ resolve the recorded native accessibility verification gap. Recovery banners now
 distinguish pending/saved/failed writes, and enabling recovery after prior disable
 reschedules existing dirty buffers. These are source/build changes awaiting native
 acceptance, not a claim that the entire desktop workflow is verified.
+
+## Native integration acceptance path — iteration 3 (in progress)
+
+The main agent's desktop-control session expired, so a separate `native_workflow`
+integration executable uses the production Workbench view, normal action dispatch,
+public editor input protocol and actual JDBC worker. No production fixture mode was
+added. Headless test-support resolution failed because the pinned GPUI test graph
+required an unavailable Criterion version; the native Application test target avoids
+that optional graph. Test storage is a fresh temporary directory passed to child
+processes. A nonzero exit or absent explicit phase-success marker fails the suite.
+
+Observed before the current rebuild: native profile input/save, SQLite connect,
+Unicode/NULL query grid and table/column metadata passed. Registration uncovered a
+real focus bug: closing the saved connection form left focus on its destroyed field,
+so a subsequent Connect action was lost. Focus now returns to the SQL editor on panel
+completion/cancel. The follow-up path exposed a retained `close_when_idle` intention
+across reconnect; it is now cleared when Close is submitted/completed and before a
+new connection. Full rollback/reconnect and restart acceptance remains pending the
+latest build. The first runner's GUI-quit exit-code behavior was also corrected;
+those early runs are failures, not acceptance evidence.
+
+SQL saves now have a pending guard, serialized file IO, content fingerprints and a
+conflict dialog that preserves both disk and editor content. Source tests cover stale
+writers and external changes; the native scenario also attempts repeated save and
+close while pending. Recovery has an idle or maximum-age checkpoint to avoid starvation
+under continuous typing. Native physical clicks, OS IME, screenshots and screen-reader
+acceptance remain distinct open checks. Native Application exposes no direct window
+screenshot method in this configured API; full-screen/other-application capture is not
+used as a workaround.
+
+### Integration checkpoint (acceptance remains open)
+
+Observed native fixture workflow passes: registration, SQLite connect, typed grid,
+metadata, rollback/disconnect/reconnect, pending-save protection, external-file
+conflict protection, and abrupt-process SQL recovery. Full suite is **not yet PASS**:
+a recovered editor has no painted bounds/dispatch node in the directly launched
+native test process while the initial editor retains its frame. Root actions work;
+editor actions do not until its new frame is mounted. The harness is being checked
+with an explicit `draw(...).clear(...)` boundary before input dispatch, following
+the upstream native integration approach. This is not evidence of physical input,
+foreground display-link responsiveness, OS IME, or pixel-level dark contrast.
+
+Process-owned recovery sessions are now held by Workbench. Startup claims abandoned
+drafts in a background task; new tabs use owner IDs. Claim failure preserves ordinary
+profile loading and explicitly disables recovery writes. Closing a tab created
+before claim never queues an empty draft deletion. Lock-file release runs outside
+the UI thread. Oracle profiles expose an optional local PEM path, and Windows release
+builds select the GUI subsystem; `--version`/`--help` return before UI/store startup.
+Korean preedit/UTF-16/Undo/Redo/Find protocol checks have been added to the opt-in
+native suite and still require a successful full run.

@@ -8,12 +8,18 @@ pub struct ConnectionForm {
     pub base: Profile,
     pub name: Entity<InputState>,
     pub url: Entity<InputState>,
+    pub host: Entity<InputState>,
+    pub port: Entity<InputState>,
+    pub database: Entity<InputState>,
+    pub advanced: bool,
+    pub oracle_tcps: bool,
     pub user: Entity<InputState>,
     pub password: Entity<InputState>,
     pub jars: Entity<TextareaState>,
     pub class: Entity<InputState>,
     pub tls: Entity<InputState>,
     pub root_cert: Entity<InputState>,
+    pub oracle_pem: Entity<InputState>,
     pub connect_timeout: Entity<InputState>,
     pub query_timeout: Entity<InputState>,
     pub secret_policy: SecretPolicy,
@@ -41,7 +47,34 @@ impl ConnectionForm {
         let input = |value: String, window: &mut Window, cx: &mut App| {
             cx.new(|cx| InputState::new(window, cx).default_value(value))
         };
+        let endpoint = db_core::NetworkEndpoint::from_profile(&profile);
         Self {
+            host: input(
+                endpoint
+                    .as_ref()
+                    .map(|e| e.host.clone())
+                    .unwrap_or_default(),
+                window,
+                cx,
+            ),
+            port: input(
+                endpoint
+                    .as_ref()
+                    .map(|e| e.port.to_string())
+                    .unwrap_or_default(),
+                window,
+                cx,
+            ),
+            database: input(
+                endpoint
+                    .as_ref()
+                    .map(|e| e.database.clone())
+                    .unwrap_or_default(),
+                window,
+                cx,
+            ),
+            advanced: endpoint.is_none(),
+            oracle_tcps: endpoint.as_ref().is_some_and(|e| e.oracle_tcps),
             name: input(profile.name.clone(), window, cx),
             url: input(profile.jdbc_url.clone(), window, cx),
             user: input(profile.username.clone(), window, cx),
@@ -74,16 +107,85 @@ impl ConnectionForm {
                 window,
                 cx,
             ),
+            oracle_pem: input(profile.oracle_pem().map(|p| p.display().to_string()).unwrap_or_default(), window, cx),
             connect_timeout: input(profile.connect_timeout_secs.to_string(), window, cx),
             query_timeout: input(profile.query_timeout_secs.to_string(), window, cx),
             secret_policy: profile.secret_policy,
             base: profile,
         }
     }
+    pub fn jdbc_url(&self, cx: &App) -> CoreResult<String> {
+        let url = self.url.read(cx).value().trim().to_owned();
+        let dialect = db_core::jdbc::SqlDialect::from_jdbc_url(&url);
+        if self.advanced
+            || !matches!(
+                dialect,
+                db_core::jdbc::SqlDialect::PostgreSql | db_core::jdbc::SqlDialect::Oracle
+            )
+        {
+            return Ok(url);
+        }
+        db_core::NetworkEndpoint {
+            dialect,
+            host: self.host.read(cx).value().to_string(),
+            port: self
+                .port
+                .read(cx)
+                .value()
+                .parse()
+                .map_err(|_| CoreError::Validation("Port must be from 1 to 65535".into()))?,
+            database: self.database.read(cx).value().to_string(),
+            oracle_tcps: self.oracle_tcps,
+        }
+        .to_jdbc_url()
+    }
+    pub fn use_advanced(
+        &mut self,
+        advanced: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> CoreResult<()> {
+        if advanced == self.advanced {
+            return Ok(());
+        }
+        if advanced {
+            let url = self.jdbc_url(cx)?;
+            self.url
+                .update(cx, |field, cx| field.set_value(url, window, cx));
+        } else {
+            let profile = Profile {
+                jdbc_url: self.url.read(cx).value().to_string(),
+                ..self.base.clone()
+            };
+            let endpoint = db_core::NetworkEndpoint::from_profile(&profile).ok_or_else(|| CoreError::Validation("This URL contains advanced options or syntax. Keep advanced mode to preserve it.".into()))?;
+            self.host
+                .update(cx, |field, cx| field.set_value(endpoint.host, window, cx));
+            self.port.update(cx, |field, cx| {
+                field.set_value(endpoint.port.to_string(), window, cx)
+            });
+            self.database.update(cx, |field, cx| {
+                field.set_value(endpoint.database, window, cx)
+            });
+            self.oracle_tcps = endpoint.oracle_tcps;
+        }
+        self.advanced = advanced;
+        Ok(())
+    }
+    pub fn apply_example(&mut self, url: &str, class: &str, window: &mut Window, cx: &mut App) {
+        self.url
+            .update(cx, |field, cx| field.set_value(url, window, cx));
+        self.class
+            .update(cx, |field, cx| field.set_value(class, window, cx));
+        self.password
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.advanced = true;
+        let _ = self.use_advanced(false, window, cx);
+    }
+
     pub fn draft(&self, cx: &App) -> CoreResult<ProfileDraft> {
         let mut profile = self.base.clone();
         profile.name = self.name.read(cx).value().to_string();
-        profile.jdbc_url = self.url.read(cx).value().trim().to_owned();
+        profile.jdbc_url = self.jdbc_url(cx)?;
         profile.username = self.user.read(cx).value().to_string();
         profile.driver_class = self.class.read(cx).value().trim().to_owned();
         profile.secret_policy = self.secret_policy;
@@ -111,6 +213,8 @@ impl ConnectionForm {
             profile.public_properties.remove("sslmode");
             profile.public_properties.remove("sslrootcert");
         }
+        let pem = self.oracle_pem.read(cx).value();
+        profile.set_oracle_pem((profile.dialect() == db_core::jdbc::SqlDialect::Oracle && !pem.trim().is_empty()).then(|| std::path::Path::new(pem.trim())))?;
         let jar_paths = self
             .jars
             .read(cx)

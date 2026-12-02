@@ -1118,6 +1118,7 @@ dependencies = [
  "directories",
  "jdbc-for-rust",
  "keyring",
+ "percent-encoding",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1135,6 +1136,8 @@ version = "0.1.0"
 dependencies = [
  "db-core",
  "gpui-kit",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
