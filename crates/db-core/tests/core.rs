@@ -667,3 +667,28 @@ fn settings_allow_disabled_actions_and_rollback_draft_deletion_on_invalid_shortc
     assert_eq!(store.drafts().unwrap().len(), 1);
     assert_eq!(store.keybindings().unwrap(), keys);
 }
+
+#[test]
+fn oracle_wallet_profiles_store_only_local_pem_paths_and_require_verified_tcps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = profile();
+    p.jdbc_url = "jdbc:oracle:thin:@tcps://localhost:2484/service".into();
+    p.driver_class = "oracle.jdbc.OracleDriver".into();
+    p.public_properties.clear();
+    let path = dir.path().join("인증 CA.pem");
+    p.set_oracle_pem(Some(&path)).unwrap();
+    p.validate().unwrap();
+    assert_eq!(p.oracle_pem().unwrap(), path);
+    p.jdbc_url = "jdbc:oracle:thin:@//localhost:1521/service".into();
+    assert!(p.validate().is_err());
+    p.jdbc_url = "jdbc:oracle:thin:@tcps://localhost:2484/service".into();
+    p.public_properties.insert(
+        "oracle.net.wallet_location".into(),
+        "data:;base64,private-material".into(),
+    );
+    assert!(p.validate().is_err());
+    p.set_oracle_pem(None).unwrap();
+    p.public_properties
+        .insert("oracle.net.ssl_server_dn_match".into(), "false".into());
+    assert!(p.validate().is_err());
+}

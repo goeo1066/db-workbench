@@ -236,15 +236,20 @@ impl Profile {
                 Some(url)
             }
         };
-        let allowed = |key: &str| match dialect {
+        let allowed = |key: &str, value: &str| match dialect {
             PostgreSql => public_property(key),
             SQLite => matches!(key, "busy_timeout" | "foreign_keys" | "journal_mode"),
-            Oracle => matches!(
-                key,
-                "oracle.net.CONNECT_TIMEOUT"
-                    | "oracle.jdbc.ReadTimeout"
-                    | "oracle.net.ssl_server_dn_match"
-            ),
+            Oracle => match key {
+                "oracle.net.CONNECT_TIMEOUT" | "oracle.jdbc.ReadTimeout" => {
+                    value.parse::<u32>().is_ok()
+                }
+                "oracle.net.ssl_server_dn_match" => value.eq_ignore_ascii_case("true"),
+                "oracle.net.wallet_location" => {
+                    self.jdbc_url.starts_with("jdbc:oracle:thin:@tcps://")
+                        && oracle_pem_path(value).is_some()
+                }
+                _ => false,
+            },
             Generic => matches!(key, "enableSQLTranslation"),
         };
         if let Some(url) = url {
@@ -260,7 +265,10 @@ impl Profile {
             }
             let mut seen = std::collections::BTreeSet::new();
             for (key, value) in url.query_pairs() {
-                if !allowed(&key) || value.len() > 8192 || !seen.insert(key.to_ascii_lowercase()) {
+                if !allowed(&key, &value)
+                    || value.len() > 8192
+                    || !seen.insert(key.to_ascii_lowercase())
+                {
                     return Err(validation(
                         "Remove duplicate, sensitive or unsupported JDBC URL properties",
                     ));
@@ -278,11 +286,31 @@ impl Profile {
             }
         }
         for (key, value) in &self.public_properties {
-            if !allowed(key) || value.len() > 8192 || value.chars().any(char::is_control) {
+            if !allowed(key, value) || value.len() > 8192 || value.chars().any(char::is_control) {
                 return Err(validation(
                     "Only documented non-secret properties for this driver may be stored",
                 ));
             }
+        }
+        Ok(())
+    }
+    pub fn oracle_pem(&self) -> Option<PathBuf> {
+        self.public_properties
+            .get("oracle.net.wallet_location")
+            .and_then(|s| oracle_pem_path(s))
+    }
+    /// A profile stores the path, never the contents of the user's PEM file.
+    pub fn set_oracle_pem(&mut self, path: Option<&Path>) -> CoreResult<()> {
+        if let Some(path) = path {
+            let url = url::Url::from_file_path(path)
+                .map_err(|_| validation("Choose an absolute Oracle PEM file path"))?;
+            if oracle_pem_path(url.as_str()).is_none() {
+                return Err(validation("Choose a local .pem file for Oracle TCPS"));
+            }
+            self.public_properties
+                .insert("oracle.net.wallet_location".into(), url.to_string());
+        } else {
+            self.public_properties.remove("oracle.net.wallet_location");
         }
         Ok(())
     }
@@ -323,6 +351,9 @@ impl Profile {
                 .entry("sslmode".into())
                 .or_insert_with(|| "verify-full".into());
         }
+        if self.jdbc_url.starts_with("jdbc:oracle:thin:@tcps://") {
+            properties.insert("oracle.net.ssl_server_dn_match".into(), "true".into());
+        }
         if !self.username.is_empty() {
             properties.insert("user".into(), self.username.clone());
         }
@@ -345,6 +376,23 @@ impl Profile {
             },
         ))
     }
+}
+
+fn oracle_pem_path(value: &str) -> Option<PathBuf> {
+    let file = url::Url::parse(value).ok()?;
+    if file.scheme() != "file"
+        || file.host_str().is_some()
+        || file.query().is_some()
+        || file.fragment().is_some()
+    {
+        return None;
+    }
+    let path = file.to_file_path().ok()?;
+    (path.is_absolute()
+        && path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("pem")))
+    .then_some(path)
 }
 
 pub fn quote_identifier(identifier: &str) -> CoreResult<String> {
