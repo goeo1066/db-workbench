@@ -26,6 +26,10 @@ def write(name, value):
 
 
 def prepare():
+    # A target cache may contain a prior run's PASS or fixture database.
+    # Never allow stale evidence to masquerade as this run's result.
+    if EVIDENCE.exists():
+        shutil.rmtree(EVIDENCE)
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     spec = importlib.util.spec_from_file_location('package_runtime', JDBC / 'scripts' / 'package_runtime.py')
     package = importlib.util.module_from_spec(spec)
@@ -113,4 +117,11 @@ def run():
 
 
 if __name__ == '__main__':
-    {'prepare': prepare, 'build': build, 'run': run}[sys.argv[1]]()
+    # Rust's redirected output is UTF-8, including Korean/emoji fixture checks.
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
+    try:
+        {'prepare': prepare, 'build': build, 'run': run}[sys.argv[1]]()
+    except Exception as error:
+        write('result.json', {'status': 'FAIL', 'stage': sys.argv[1], 'classification': type(error).__name__, 'error': str(error)})
+        raise
