@@ -1,3 +1,7 @@
+#[path = "recovery.rs"]
+mod recovery;
+pub use recovery::RecoverySession;
+
 use crate::{
     CoreError, CoreResult, CredentialCache, Credentials, Profile, SecretPolicy, SecretStore,
 };
@@ -428,19 +432,7 @@ impl Store {
     }
     pub fn drafts(&self) -> CoreResult<Vec<Draft>> {
         self.purge_drafts()?;
-        let mut q=self.connection.prepare("SELECT tab_id,title,sql,profile_id,updated_at FROM drafts ORDER BY updated_at DESC,tab_id").map_err(storage)?;
-        q.query_map([], |r| {
-            Ok(Draft {
-                tab_id: r.get(0)?,
-                title: r.get(1)?,
-                sql: r.get(2)?,
-                profile_id: r.get(3)?,
-                updated_at_unix: r.get::<_, i64>(4)?.max(0) as u64,
-            })
-        })
-        .map_err(storage)?
-        .collect::<Result<_, _>>()
-        .map_err(storage)
+        read_drafts(&self.connection)
     }
     pub fn save_draft(&self, draft: &Draft) -> CoreResult<()> {
         if draft.tab_id.is_empty()
@@ -593,4 +585,20 @@ fn write_bindings(
         .map_err(storage)?;
     }
     Ok(())
+}
+
+fn read_drafts(connection: &Connection) -> CoreResult<Vec<Draft>> {
+    let mut q=connection.prepare("SELECT tab_id,title,sql,profile_id,updated_at FROM drafts ORDER BY updated_at DESC,tab_id").map_err(storage)?;
+    q.query_map([], |r| {
+        Ok(Draft {
+            tab_id: r.get(0)?,
+            title: r.get(1)?,
+            sql: r.get(2)?,
+            profile_id: r.get(3)?,
+            updated_at_unix: r.get::<_, i64>(4)?.max(0) as u64,
+        })
+    })
+    .map_err(storage)?
+    .collect::<Result<_, _>>()
+    .map_err(storage)
 }
