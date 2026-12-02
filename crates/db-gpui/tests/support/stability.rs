@@ -133,7 +133,7 @@ async fn stability_case(h: &NativeHarness, cx: &mut AsyncApp, restore: bool) -> 
         if Instant::now() >= next_progress {
             writeln!(progress, "{}\t{edits}\t{queries}\t{pages}\t{busy_edits}\t{max_handler}\t{checkpoint}", start.elapsed().as_secs()).map_err(|e| e.to_string())?;
             progress.flush().map_err(|e| e.to_string())?;
-            next_progress = Instant::now() + Duration::from_secs(30);
+            next_progress = Instant::now() + Duration::from_secs(10);
         }
         if (pending_page || checking_page) && Instant::now() > next_query + Duration::from_secs(35) {
             return Err("Timed out waiting for the query or its next page".into());

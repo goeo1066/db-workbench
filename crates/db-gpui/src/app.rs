@@ -216,6 +216,7 @@ impl Workbench {
         self.next_tab_id += 1;
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
+                .soft_wrap(false)
                 .language("sql")
                 .line_number(true)
                 .searchable(true)
@@ -1538,7 +1539,7 @@ impl Workbench {
         cx.spawn_in(window, async move |this, cx| {
             let text = cx.background_spawn(async move { core::value_text(&value) }).await;
             let _ = this.update_in(cx, |_, window, cx| {
-                let editor = cx.new(|cx| EditorState::new(window, cx).default_value(text).searchable(true));
+                let editor = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false).default_value(text).searchable(true));
                 window.open_dialog(cx, move |dialog, _, _| dialog.title(title.clone()).w(px(760.)).child(div().v_flex().gap_3().child(div().text_sm().child("Read-only delivered value. The worker rejects cells over its configured limit; no hidden server fetch occurs." )).child(Editor::new(&editor).readonly(true).h(px(400.)).aria_label("Read-only full cell value"))));
             });
         }).detach();

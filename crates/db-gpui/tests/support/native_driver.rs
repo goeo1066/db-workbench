@@ -787,6 +787,18 @@ pub fn native_test_main() {
             prepare_stability().expect("isolated stability fixtures");
         }
         let background_stability = phase.starts_with("stability");
+        // This test models active typing even while its window is occluded. App Nap
+        // may otherwise suspend timers. Do not wake the display or prevent system sleep.
+        #[cfg(target_os = "macos")]
+        let activity = background_stability.then(|| {
+            use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+            let info = NSProcessInfo::processInfo();
+            let token = info.beginActivityWithOptions_reason(
+                NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+                &NSString::from_str("Measuring native SQL editor input and recovery"),
+            );
+            (info, token)
+        });
         if phase == "flow" {
             let prefs = Preferences {
                 recovery_enabled: true,
@@ -842,6 +854,11 @@ pub fn native_test_main() {
                 })
                 .detach();
             });
+        #[cfg(target_os = "macos")]
+        if let Some((info, token)) = activity {
+            // This is the token returned by this NSProcessInfo's beginActivity call.
+            unsafe { info.endActivity(&token) };
+        }
         if !succeeded.load(std::sync::atomic::Ordering::SeqCst) {
             std::process::exit(1);
         }

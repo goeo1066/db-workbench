@@ -1136,6 +1136,7 @@ version = "0.1.0"
 dependencies = [
  "db-core",
  "gpui-kit",
+ "objc2-foundation 0.3.2",
  "sha2 0.10.9",
  "tempfile",
 ]

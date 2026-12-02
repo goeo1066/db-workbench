@@ -171,3 +171,5 @@ T-12의 동시 실행 시험과 ADR-019를 검토했다. 프로필은 여러 프
 지속 타이핑의 recovery starvation 검토: idle-only debounce에는 최대 보존 지연이 없다는 설계 누락을 수정했다. 01 최대5초 checkpoint 시험→02 idle/maximum-age 정책→UI 변경 이벤트/저장 완료 이벤트 정합성 순으로 재검토했다. 부모 view의 매 글자 강제 repaint는 구현상의 불필요한 부담으로 분류해 상태 전환 때만 요청한다. 정밀 입력지연 측정의 후순위는 유지한다.
 
 T-22는 DataGrip에서 참고한 워크시트 실행 범위와 결과 영역을 편집 상태에서 함께 사용한다. 지연 수치는 같은 기기나 입력 경로에서 직접 측정한 값만 보고한다. 타 제품의 성능에 대한 비교 수치는 사용하지 않는다.
+
+T-22의 연속 한글/emoji 입력 시험에서 자동 줄바꿈의 CoreText 폭 재측정이 macOS UI 스레드를 수분 동안 점유했다. DataGrip의 소프트 랩은 선택 가능한 표시 모드다. 알파의 SQL 워크시트와 셀 검사기는 가로 스크롤을 기본으로 정하고 같은 DB·입력·복구 조건으로 다시 검증한다. [DataGrip의 코드 편집기 표시 설정](https://www.jetbrains.com/help/datagrip/settings-editor-general.html)
