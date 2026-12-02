@@ -9,6 +9,7 @@ actions!(
         NewQuery,
         CloseQuery,
         SaveQuery,
+        SaveQueryAs,
         OpenQuery,
         NewConnection,
         EditConnection,
@@ -69,6 +70,12 @@ pub fn registry() -> Vec<ActionInfo> {
             mac: "cmd-s",
             windows: "ctrl-s",
             action: || Box::new(SaveQuery),
+        },
+        ActionInfo {
+            name: "Save SQL file as",
+            mac: "cmd-shift-s",
+            windows: "ctrl-shift-s",
+            action: || Box::new(SaveQueryAs),
         },
         ActionInfo {
             name: "Open SQL file",

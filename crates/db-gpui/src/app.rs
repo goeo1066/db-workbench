@@ -495,7 +495,8 @@ impl Workbench {
             return;
         };
         if self.tabs.iter().any(|tab| {
-            (tab.worker.is_some() || tab.busy) && tab.profile.as_ref().is_some_and(|p| p.id == profile.id)
+            (tab.worker.is_some() || tab.busy)
+                && tab.profile.as_ref().is_some_and(|p| p.id == profile.id)
         }) {
             self.message(
                 "Disconnect tabs using this connection before deleting it.",
@@ -1475,7 +1476,10 @@ impl Workbench {
         if action.as_any().is::<EditConnection>() {
             return self.selected_profile.is_some() && !self.storage_busy;
         }
-        if action.as_any().is::<CloseQuery>() || action.as_any().is::<SaveQuery>() {
+        if action.as_any().is::<CloseQuery>()
+            || action.as_any().is::<SaveQuery>()
+            || action.as_any().is::<SaveQueryAs>()
+        {
             return tab.is_some();
         }
         true
@@ -2018,7 +2022,9 @@ impl Workbench {
     fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Preferences are stored together. Serialize theme writes with Settings
         // so an old snapshot cannot disable newly enabled SQL recovery.
-        if self.storage_busy { return; }
+        if self.storage_busy {
+            return;
+        }
         self.storage_busy = true;
         cx.notify();
         let mode = if cx.theme().is_dark() {
@@ -2039,7 +2045,9 @@ impl Workbench {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.storage_busy = false;
-                if let Err(error) = result { this.message(error.to_string(), true, cx); }
+                if let Err(error) = result {
+                    this.message(error.to_string(), true, cx);
+                }
                 cx.notify();
             });
         })
@@ -2772,6 +2780,9 @@ impl Render for Workbench {
             .on_action(
                 cx.listener(|this, _: &SaveQuery, window, cx| this.save_sql(false, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &SaveQueryAs, window, cx| {
+                this.save_sql_as(false, true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenQuery, window, cx| this.open_sql(window, cx)))
             .on_action(cx.listener(|this, _: &NewConnection, window, cx| {
                 this.open_connection_form(false, window, cx)
