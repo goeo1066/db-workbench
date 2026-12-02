@@ -48,6 +48,22 @@ jobs:
           cd release
           test "$(find . -name '*.zip' | wc -l)" -eq 2
           sha256sum *.zip > SHA256SUMS
+      - name: Match the product versions and source revisions to this tag
+        shell: python
+        run: |
+          import json, os, pathlib, subprocess, zipfile
+          version = os.environ['RELEASE_TAG'].removeprefix('v')
+          commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          targets = set()
+          for archive in pathlib.Path('release').glob('*.zip'):
+              with zipfile.ZipFile(archive) as bundle:
+                  (path,) = [p for p in bundle.namelist() if p.endswith('/app-manifest.json')]
+                  manifest = json.loads(bundle.read(path))
+              if manifest['version'] != version or manifest['source_commit'] != commit:
+                  raise ValueError(f'{archive.name} does not match the release tag')
+              targets.add(manifest['target'])
+          if targets != {'macos-aarch64', 'windows-x86_64'}:
+              raise ValueError('Both native release targets are required')
       - name: Publish prerelease and checksums
         shell: bash
         run: |

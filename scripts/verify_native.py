@@ -45,15 +45,32 @@ if __name__=='__main__':
     subprocess.run(['cargo','build','--locked','--release','-p','db-gpui'],cwd=ROOT,check=True)
     suffix='.exe' if os.name=='nt' else ''
     target=host_target()
-    app=package(ROOT/'target'/'release'/f'db-workbench{suffix}',library/'target'/'packages'/target,ROOT/'target'/'packages'/target)
+    build_dir = ROOT / os.environ.get('CARGO_TARGET_DIR', 'target')
+    app=package(build_dir/'release'/f'db-workbench{suffix}',library/'target'/'packages'/target,ROOT/'target'/'packages'/target)
     archive=shutil.make_archive(str(app.parent/f'db-workbench-{target}'),'zip',app.parent,app.name)
     with tempfile.TemporaryDirectory(prefix='workbench-unpacked-') as unpacked:
         safe_extract(archive,unpacked)
-        report=verify(Path(unpacked)/app.name,library)
-    worksheet_report = evidence / 'postgres-worksheet.json'
-    subprocess.run([sys.executable, 'scripts/check_postgres_worksheet.py', '--runtime',
-                    str(library/'target'/'packages'/target), '--report', str(worksheet_report)], cwd=ROOT, check=True)
-    report['native_postgres_worksheet'] = json.loads(worksheet_report.read_text(encoding='utf-8'))
+        extracted = Path(unpacked) / app.name
+        report = verify(extracted, library)
+        manifest = json.loads((extracted / 'app-manifest.json').read_text(encoding='utf-8'))
+        resources = extracted / manifest['resources']
+        gui_runner = ROOT / 'crates/db-gpui/tests/support/ci_native.py'
+        subprocess.run([sys.executable, str(gui_runner), 'build'], cwd=ROOT, check=True)
+        gui_evidence = ROOT / 'target/gui-evidence'
+        configuration = gui_evidence / 'environment.json'
+        fixture = json.loads(configuration.read_text(encoding='utf-8'))['executable']
+        configuration.write_text(json.dumps({
+            'executable': fixture,
+            'DB_WORKBENCH_JAVA': str(resources / 'runtime/bin' / ('java.exe' if os.name == 'nt' else 'java')),
+            'DB_WORKBENCH_WORKER': str(resources / 'worker/jdbc-worker.jar'),
+            'DB_WORKBENCH_TEST_SQLITE_JAR': os.environ['JDBC_TEST_SQLITE_JAR'],
+        }), encoding='utf-8')
+        subprocess.run([sys.executable, str(gui_runner), 'run'], cwd=ROOT, check=True)
+        report['native_sqlite_worksheet'] = json.loads((gui_evidence / 'result.json').read_text(encoding='utf-8'))
+        worksheet_report = evidence / 'postgres-worksheet.json'
+        subprocess.run([sys.executable, 'scripts/check_postgres_worksheet.py', '--runtime', str(resources),
+                        '--executable', fixture, '--report', str(worksheet_report)], cwd=ROOT, check=True)
+        report['native_postgres_worksheet'] = json.loads(worksheet_report.read_text(encoding='utf-8'))
     report['archive_extract']='pass'
     report['native_secret_store']=secret_status
     report_path=ROOT/'target'/'platform-evidence'/f'{target}.json'

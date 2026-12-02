@@ -339,3 +339,5 @@ T-23 캡처 상세: 별도 integration helper가 macOS owner-PID로 찾은 windo
 실제 화면 검수 수정: 하단에는 현재 탭의 프로필명과 dialect 설명을 표시한다. JDBC metadata product 필드가 계약에 없으므로 검증된 DB product라는 표시는 하지 않는다. 첫 프로필 생성은 빈 sidebar의 New connection 주 액션으로 노출하고 검색만 비었을 때 No matching connections를 표시한다. 상태/행동에 기여하지 않는 반복 홍보 문구는 제거한다.
 
 DB Workbench 고유 아이콘은 두 플랫폼의 파일 관리자, Dock과 작업 표시줄에서 앱을 식별한다. 동일한 투명 PNG에서 ICNS와 여러 크기의 ICO를 만든다.
+
+T-25는 같은 Git 리비전의 제품 컨트롤러를 포함한 네이티브 GUI 시험 실행 파일과 추출된 앱 패키지의 런타임을 연결한다. CI가 별도로 실제 배포 실행 파일의 버전과 앱 리소스 인벤토리를 확인한다. SQLite 시험이 만든 작업 공간과 PostgreSQL의 일시 시험 암호를 분리하고, 릴리스 자산에는 앱 ZIP과 외부 체크섬만 게시한다.
