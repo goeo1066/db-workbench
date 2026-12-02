@@ -250,7 +250,18 @@ impl Profile {
                 }
                 _ => false,
             },
-            Generic => matches!(key, "enableSQLTranslation"),
+            Generic => match key {
+                "localdatacenter" => {
+                    self.jdbc_url.starts_with("jdbc:cassandra://")
+                        && !value.is_empty()
+                        && value.len() <= 255
+                        && value
+                            .chars()
+                            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+                }
+                "enableSQLTranslation" => matches!(value, "true" | "false"),
+                _ => false,
+            },
         };
         if let Some(url) = url {
             if url.host_str().is_none()

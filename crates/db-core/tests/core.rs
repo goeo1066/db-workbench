@@ -557,6 +557,11 @@ fn database_profiles_validate_the_driver_endpoint_and_its_properties() {
             SqlDialect::Oracle,
         ),
         (
+            "jdbc:cassandra://localhost:9042/workbench?localdatacenter=datacenter1",
+            "com.ing.data.cassandra.jdbc.CassandraDriver",
+            SqlDialect::Generic,
+        ),
+        (
             "jdbc:neo4j://localhost:7687",
             "org.neo4j.jdbc.Neo4jDriver",
             SqlDialect::Generic,
@@ -576,6 +581,10 @@ fn database_profiles_validate_the_driver_endpoint_and_its_properties() {
         "jdbc:oracle:thin:user/pass@host:1521/test",
         "jdbc:sqlite:relative.sqlite3",
         "jdbc:neo4j://user:password@localhost/db",
+        "jdbc:neo4j://localhost/db?localdatacenter=example",
+        "jdbc:cassandra://localhost/db?localdatacenter=",
+        "jdbc:cassandra://localhost/db?localdatacenter=dc1&localdatacenter=dc2",
+        "jdbc:cassandra://localhost/db?username=login&password=secret",
         "jdbc:other://localhost/db;password=p",
     ] {
         let mut p = profile();
