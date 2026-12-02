@@ -412,26 +412,42 @@ mod linked_file_tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("권한.sql");
         let version = save(&target, "SELECT 1", None).unwrap();
-        let acl = |script: &str| {
-            let output = Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", script])
-                .env("WORKBENCH_TEST_FILE", &target)
+        let snapshot = dir.path().join("dacl.txt");
+        let icacls = |arguments: &[&std::ffi::OsStr]| {
+            let result = Command::new("icacls.exe")
+                .arg(&target)
+                .args(arguments)
                 .output()
                 .unwrap();
-            assert!(output.status.success(), "Fixture ACL operation failed");
-            output.stdout
+            assert!(
+                result.status.success(),
+                "Fixture icacls {arguments:?} failed: {:?} {}",
+                result.status.code(),
+                String::from_utf8_lossy(&result.stderr)
+            );
         };
-        let read_dacl = "(Get-Acl -LiteralPath $env:WORKBENCH_TEST_FILE).GetSecurityDescriptorSddlForm('Access')";
-        acl(
-            "$ErrorActionPreference='Stop'; $p=$env:WORKBENCH_TEST_FILE; $a=Get-Acl -LiteralPath $p; $a.SetAccessRuleProtection($true,$true); Set-Acl -LiteralPath $p -AclObject $a",
-        );
-        let before = acl(read_dacl);
-        assert!(!before.is_empty());
+        icacls(&["/inheritancelevel:d".as_ref()]);
+        let read_dacl = || {
+            icacls(&["/save".as_ref(), snapshot.as_os_str(), "/q".as_ref()]);
+            let bytes = fs::read(&snapshot).unwrap();
+            fs::remove_file(&snapshot).unwrap();
+            let units: Vec<_> = bytes
+                .chunks_exact(2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                .collect();
+            let descriptor = String::from_utf16_lossy(&units);
+            assert!(
+                descriptor.contains("D:P"),
+                "Fixture DACL must have protected inheritance"
+            );
+            descriptor
+        };
+        let before = read_dacl();
         let mut stream = target.as_os_str().to_owned();
         stream.push(":worksheet-meta");
         fs::write(&stream, "retained").unwrap();
         save(&target, "SELECT 2", Some(version)).unwrap();
-        assert_eq!(acl(read_dacl), before);
+        assert_eq!(read_dacl(), before);
         assert_eq!(fs::read_to_string(stream).unwrap(), "retained");
     }
 }
