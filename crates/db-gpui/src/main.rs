@@ -48,7 +48,8 @@ fn main() {
                     items: vec![
                         MenuItem::action("New SQL Tab", actions::NewQuery),
                         MenuItem::action("Open SQL File…", actions::OpenQuery),
-                        MenuItem::action("Save SQL File…", actions::SaveQuery),
+                        MenuItem::action("Save SQL File", actions::SaveQuery),
+                        MenuItem::action("Save SQL File As…", actions::SaveQueryAs),
                         MenuItem::action("Close SQL Tab", actions::CloseQuery),
                     ],
                 },

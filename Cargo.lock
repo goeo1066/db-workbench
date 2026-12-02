@@ -1136,9 +1136,11 @@ version = "0.1.0"
 dependencies = [
  "db-core",
  "gpui-kit",
+ "libc",
  "objc2-foundation 0.3.2",
  "sha2 0.10.9",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

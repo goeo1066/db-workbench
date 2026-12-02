@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 const MAX_SQL_BYTES: u64 = 20 * 1024 * 1024;
@@ -46,13 +46,132 @@ pub fn load(path: &Path) -> Result<(String, Version), Error> {
     let sql = String::from_utf8(bytes).map_err(|_| Error::Io("SQL file must be readable UTF-8"))?;
     Ok((sql, version))
 }
-fn unchanged(path: &Path, expected: Option<Version>) -> Result<(), Error> {
-    match (path.exists(), expected) {
-        (false, None) => Ok(()),
-        (true, Some(expected)) if version(&bytes(path)?) == expected => Ok(()),
-        _ => Err(Error::Changed),
+// Canonicalize an existing file so replacing its contents leaves symbolic links intact.
+fn destination(path: &Path, expected: Option<Version>) -> Result<PathBuf, Error> {
+    match fs::symlink_metadata(path) {
+        Ok(_) if expected.is_none() => Err(Error::Changed),
+        Ok(_) => {
+            let target = path.canonicalize().map_err(|_| Error::Changed)?;
+            let metadata = fs::metadata(&target).map_err(|_| Error::Changed)?;
+            if !metadata.is_file() || metadata.permissions().readonly() {
+                return Err(Error::Io("SQL file is not writable. Save to another file."));
+            }
+            if Some(version(&bytes(&target)?)) != expected {
+                return Err(Error::Changed);
+            }
+            Ok(target)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && expected.is_none() => Ok(path.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Changed),
+        Err(_) => Err(Error::Io("Cannot inspect this SQL file")),
     }
 }
+
+#[cfg(unix)]
+fn preserve_metadata(original: &fs::File, replacement: &fs::File) -> Result<(), Error> {
+    use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+    let metadata = original
+        .metadata()
+        .map_err(|_| Error::Io("Cannot read SQL file permissions"))?;
+    if metadata.nlink() > 1 {
+        return Err(Error::Io(
+            "SQL file has multiple hard links. Save to another file.",
+        ));
+    }
+    let created = replacement
+        .metadata()
+        .map_err(|_| Error::Io("Cannot inspect temporary SQL file"))?;
+    if (created.uid(), created.gid()) != (metadata.uid(), metadata.gid()) {
+        // The OS checks whether the current user may keep the original owner and group.
+        if unsafe { libc::fchown(replacement.as_raw_fd(), metadata.uid(), metadata.gid()) } != 0 {
+            return Err(Error::Io(
+                "Cannot preserve the SQL file's owner or group. Save to another file.",
+            ));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Both descriptors refer to open regular files. Copy access controls and extended
+        // attributes without copying the document data or its old modification time.
+        let rc = unsafe {
+            libc::fcopyfile(
+                original.as_raw_fd(),
+                replacement.as_raw_fd(),
+                std::ptr::null_mut(),
+                libc::COPYFILE_ACL | libc::COPYFILE_XATTR,
+            )
+        };
+        if rc != 0 {
+            return Err(Error::Io(
+                "Cannot preserve the SQL file's ACL or extended attributes",
+            ));
+        }
+    }
+    replacement
+        .set_permissions(metadata.permissions())
+        .map_err(|_| Error::Io("Cannot preserve SQL file permissions"))
+}
+
+#[cfg(windows)]
+fn preserve_metadata(original: &fs::File, _: &fs::File) -> Result<(), Error> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    // The OS initializes the buffer on success while the original handle remains live.
+    if unsafe { GetFileInformationByHandle(original.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return Err(Error::Io("Cannot inspect SQL file links"));
+    }
+    if unsafe { info.assume_init() }.nNumberOfLinks > 1 {
+        return Err(Error::Io(
+            "SQL file has multiple hard links. Save to another file.",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn replace_existing(temp: tempfile::TempPath, target: &Path) -> Result<(), Error> {
+    temp.persist(target)
+        .map_err(|_| Error::Io("Cannot replace SQL file"))
+}
+
+#[cfg(windows)]
+fn replace_existing(temp: tempfile::TempPath, target: &Path) -> Result<(), Error> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL, ReplaceFileW, SetFileAttributesW,
+    };
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>()
+    };
+    let source = wide(&temp);
+    let target = wide(target);
+    // Both names are NUL-terminated wide paths. Flags=0 requires preserving the
+    // original DACL and streams. TempPath owns cleanup if replacement fails.
+    unsafe {
+        if SetFileAttributesW(source.as_ptr(), FILE_ATTRIBUTE_NORMAL) == 0
+            || ReplaceFileW(
+                target.as_ptr(),
+                source.as_ptr(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+            ) == 0
+        {
+            return Err(Error::Io(
+                "Cannot replace SQL file while preserving its permissions",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn save(path: &Path, sql: &str, expected: Option<Version>) -> Result<Version, Error> {
     if sql.len() as u64 > MAX_SQL_BYTES {
         return Err(Error::Io("SQL files are limited to 20 MiB"));
@@ -60,42 +179,45 @@ pub fn save(path: &Path, sql: &str, expected: Option<Version>) -> Result<Version
     let _guard = WRITES
         .lock()
         .map_err(|_| Error::Io("SQL file writer is unavailable"))?;
-    unchanged(path, expected)?;
-    let parent = path.parent().ok_or(Error::Io("Invalid SQL file path"))?;
-    let temp = parent.join(format!(
-        ".db-workbench-save-{}-{}.tmp",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
+    let target = destination(path, expected)?;
+    let parent = target.parent().ok_or(Error::Io("Invalid SQL file path"))?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".db-workbench-save-")
+        .tempfile_in(parent)
+        .map_err(|_| Error::Io("Cannot create temporary SQL file"))?;
+    temp.write_all(sql.as_bytes())
+        .map_err(|_| Error::Io("Cannot write SQL file"))?;
+    if expected.is_some() {
+        // Opening for write also honors ownership and ACL checks even when the directory is writable.
+        let original = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&target)
+            .map_err(|_| Error::Io("SQL file is not writable. Save to another file."))?;
+        preserve_metadata(&original, temp.as_file())?;
+    }
+    temp.as_file()
+        .sync_all()
+        .map_err(|_| Error::Io("Cannot flush SQL file"))?;
+    if destination(path, expected)? != target {
+        return Err(Error::Changed);
+    }
+    let temp = temp.into_temp_path();
+    if expected.is_some() {
+        replace_existing(temp, &target)?;
+    } else {
+        temp.persist_noclobber(&target).map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::Changed
+            } else {
+                Error::Io("Cannot create SQL file")
+            }
+        })?;
+    }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let result = (|| {
-        let mut file = options
-            .open(&temp)
-            .map_err(|_| Error::Io("Cannot create temporary SQL file"))?;
-        file.write_all(sql.as_bytes())
-            .map_err(|_| Error::Io("Cannot write SQL file"))?;
-        file.sync_all()
-            .map_err(|_| Error::Io("Cannot flush SQL file"))?;
-        // Recheck immediately before rename. This detects edits during the write,
-        // but cannot lock out arbitrary external processes atomically on all OSes.
-        unchanged(path, expected)?;
-        fs::rename(&temp, path)
-            .map_err(|_| Error::Io("Cannot replace SQL file; original was preserved"))?;
-        Ok(version(sql.as_bytes()))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
+    fs::File::open(parent).and_then(|dir| dir.sync_all())
+        .map_err(|_| Error::Io("SQL file was replaced but its directory could not be flushed. Verify the saved file."))?;
+    Ok(version(sql.as_bytes()))
 }
 #[cfg(test)]
 mod tests {
@@ -124,5 +246,109 @@ mod tests {
         assert!(save(&path, &"x".repeat(20 * 1024 * 1024 + 1), Some(first)).is_err());
         assert_eq!(load(&path).unwrap().0, "SELECT 1");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod linked_file_tests {
+    #[cfg(unix)]
+    use super::Error;
+    use super::{load, save};
+    use std::fs;
+
+    #[test]
+    fn hard_link_and_readonly_file_require_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("인원.sql");
+        let alias = dir.path().join("공유.sql");
+        let version = save(&target, "SELECT 1", None).unwrap();
+        fs::hard_link(&target, &alias).unwrap();
+        assert!(save(&target, "SELECT 2", Some(version)).is_err());
+        assert_eq!(load(&alias).unwrap().0, "SELECT 1");
+        fs::remove_file(alias).unwrap();
+        let writable = fs::metadata(&target).unwrap().permissions();
+        let mut readonly = writable.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&target, readonly).unwrap();
+        assert!(save(&target, "SELECT 3", Some(version)).is_err());
+        assert_eq!(load(&target).unwrap().0, "SELECT 1");
+        fs::set_permissions(&target, writable).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_preserves_target_permissions_and_rejects_dangling_links() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("실제.sql");
+        let link = dir.path().join("별칭.sql");
+        let version = save(&target, "SELECT 1", None).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink("실제.sql", &link).unwrap();
+        save(&link, "SELECT 2", Some(version)).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(load(&target).unwrap().0, "SELECT 2");
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        fs::remove_file(&target).unwrap();
+        assert_eq!(save(&link, "SELECT 3", None), Err(Error::Changed));
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_keeps_extended_attributes() {
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("tagged.sql");
+        let version = save(&target, "SELECT 1", None).unwrap();
+        let tag = "com.goeo.db-workbench.test";
+        assert!(
+            Command::new("/usr/bin/xattr")
+                .args(["-w", tag, "retained"])
+                .arg(&target)
+                .status()
+                .unwrap()
+                .success()
+        );
+        save(&target, "SELECT 2", Some(version)).unwrap();
+        let result = Command::new("/usr/bin/xattr")
+            .args(["-p", tag])
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"retained\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_keeps_protected_dacl_and_alternate_stream() {
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("권한.sql");
+        let version = save(&target, "SELECT 1", None).unwrap();
+        let acl = |script: &str| {
+            let output = Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                .env("WORKBENCH_TEST_FILE", &target)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "Fixture ACL operation failed");
+            output.stdout
+        };
+        let read_dacl = "(Get-Acl -LiteralPath $env:WORKBENCH_TEST_FILE).GetSecurityDescriptorSddlForm('Access')";
+        acl(
+            "$ErrorActionPreference='Stop'; $p=$env:WORKBENCH_TEST_FILE; $a=Get-Acl -LiteralPath $p; $a.SetAccessRuleProtection($true,$true); Set-Acl -LiteralPath $p -AclObject $a",
+        );
+        let before = acl(read_dacl);
+        assert!(!before.is_empty());
+        let mut stream = target.as_os_str().to_owned();
+        stream.push(":worksheet-meta");
+        fs::write(&stream, "retained").unwrap();
+        save(&target, "SELECT 2", Some(version)).unwrap();
+        assert_eq!(acl(read_dacl), before);
+        assert_eq!(fs::read_to_string(stream).unwrap(), "retained");
     }
 }
