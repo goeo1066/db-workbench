@@ -431,10 +431,12 @@ mod linked_file_tests {
             icacls(&["/save".as_ref(), snapshot.as_os_str(), "/q".as_ref()]);
             let bytes = fs::read(&snapshot).unwrap();
             fs::remove_file(&snapshot).unwrap();
-            let units: Vec<_> = bytes
-                .chunks_exact(2)
-                .map(|b| u16::from_le_bytes([b[0], b[1]]))
-                .collect();
+            let (pairs, remainder) = bytes.as_chunks::<2>();
+            assert!(
+                remainder.is_empty(),
+                "Fixture DACL must contain complete UTF-16 units"
+            );
+            let units: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
             let descriptor = String::from_utf16_lossy(&units);
             assert!(
                 descriptor.contains("D:P"),
