@@ -1,6 +1,7 @@
 use db_core::{
     ResultBuffer, format_cell,
     jdbc::{Column as DbColumn, Value},
+    value_text,
 };
 use gpui_kit::{
     component::{
@@ -14,12 +15,42 @@ use gpui_kit::{
 pub struct ResultGrid {
     pub buffer: ResultBuffer,
 }
+
+const COPY_LIMIT: usize = 1024 * 1024;
+const COPY_LIMIT_MESSAGE: &str = "Selection exceeds the 1 MiB clipboard limit. Select fewer cells.";
+
+fn clipboard_size(value: &Value) -> usize {
+    match value {
+        Value::Text(s)
+        | Value::Decimal(s)
+        | Value::Date(s)
+        | Value::Time(s)
+        | Value::Timestamp(s)
+        | Value::TimestampTz(s) => s.len(),
+        Value::Bytes(b) => b.len().saturating_mul(2).saturating_add(2),
+        _ => 32,
+    }
+}
+
 impl ResultGrid {
     pub fn new(columns: Vec<DbColumn>, max_rows: usize, max_bytes: usize) -> Self {
         Self {
             buffer: ResultBuffer::new(columns, max_rows, max_bytes),
         }
     }
+    pub fn cell_text_to_copy(&self, row: usize, column: usize) -> Result<String, &'static str> {
+        let value = self
+            .buffer
+            .rows()
+            .get(row)
+            .and_then(|r| r.get(column))
+            .ok_or("Selection is no longer available.")?;
+        if clipboard_size(value) > COPY_LIMIT {
+            return Err(COPY_LIMIT_MESSAGE);
+        }
+        Ok(value_text(value))
+    }
+
     pub fn selected_values(
         &self,
         selection: TableSelection,
@@ -29,19 +60,10 @@ impl ResultGrid {
         let mut bytes = 0usize;
         let mut push = |values: &[Value]| -> Result<(), &'static str> {
             for value in values {
-                bytes = bytes.saturating_add(match value {
-                    Value::Text(s)
-                    | Value::Decimal(s)
-                    | Value::Date(s)
-                    | Value::Time(s)
-                    | Value::Timestamp(s)
-                    | Value::TimestampTz(s) => s.len(),
-                    Value::Bytes(b) => b.len().saturating_mul(2),
-                    _ => 32,
-                });
+                bytes = bytes.saturating_add(clipboard_size(value));
             }
-            if bytes > 1024 * 1024 {
-                return Err("Selection exceeds the 1 MiB clipboard limit. Select fewer cells.");
+            if bytes > COPY_LIMIT {
+                return Err(COPY_LIMIT_MESSAGE);
             }
             selected.push(values.to_vec());
             Ok(())
@@ -166,6 +188,22 @@ mod tests {
             })
             .unwrap();
         grid
+    }
+    #[test]
+    fn single_cell_copy_preserves_delimiters_and_checks_the_selection_and_size() {
+        let text = "한글\t\"quoted\"\nnext";
+        let grid = grid(vec![
+            vec![Value::Text(text.into())],
+            vec![Value::Text(String::new())],
+            vec![Value::Null],
+            vec![Value::Text("x".repeat(super::COPY_LIMIT + 1))],
+        ]);
+        assert_eq!(grid.cell_text_to_copy(0, 0).unwrap(), text);
+        assert_eq!(grid.cell_text_to_copy(1, 0).unwrap(), "");
+        assert_eq!(grid.cell_text_to_copy(2, 0).unwrap(), "\\N");
+        assert!(grid.cell_text_to_copy(3, 0).is_err());
+        assert!(grid.cell_text_to_copy(4, 0).is_err());
+        assert!(grid.cell_text_to_copy(0, 1).is_err());
     }
     #[test]
     fn clipboard_preserves_exact_values_and_rejects_stale_selection() {

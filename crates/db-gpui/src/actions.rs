@@ -25,6 +25,7 @@ actions!(
         Rollback,
         FetchNext,
         CopyResult,
+        CopyGridSelection,
         Quit,
     ]
 );
@@ -183,6 +184,17 @@ pub fn registry() -> Vec<ActionInfo> {
 }
 
 pub fn init(overrides: &std::collections::BTreeMap<String, String>, cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(
+        "ctrl-c",
+        CopyGridSelection,
+        Some("ResultGrid"),
+    )]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new(
+        "cmd-c",
+        CopyGridSelection,
+        Some("ResultGrid"),
+    )]);
     for entry in registry() {
         let shortcut = overrides
             .get(entry.name)
