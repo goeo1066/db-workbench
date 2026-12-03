@@ -19,7 +19,7 @@ Use the archive for your operating system from [Releases](https://github.com/goe
 3. Test and save the connection. Connect the worksheet and enter `SELECT 1 AS answer`. Press **⌘ Enter** on macOS or **Ctrl Enter** on Windows. Select a single statement when the editor contains several.
 4. For a persistent local database use an absolute SQLite file path. An in-memory database lasts for one connection. Refresh the explorer after creating a table. Use **Fetch next** to read another page of a query.
 
-An Oracle Thin profile accepts a service URL such as `jdbc:oracle:thin:@//localhost:1521/FREEPDB1` and a locally registered Oracle driver. Consult the [driver compatibility report](https://github.com/goeo1066/jdbc-for-rust/blob/develop/docs/COMPATIBILITY.md) for tested combinations.
+In a basic Oracle Thin connection, choose **Service name** for a service such as `FREEPDB1`, or **SID** for a TCP instance address such as `jdbc:oracle:thin:@localhost:1521:FREE`. Register your Oracle JDBC driver JAR. TCPS connections use the service name. Consult the [driver compatibility report](https://github.com/goeo1066/jdbc-for-rust/blob/develop/docs/COMPATIBILITY.md) for tested combinations.
 
 ## Work with connections
 

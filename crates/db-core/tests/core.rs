@@ -843,3 +843,122 @@ fn active_session_limit_is_persisted_and_old_settings_apply_the_default() {
         assert_eq!(store.preferences().unwrap().max_active_sessions, 1);
     }
 }
+
+#[test]
+fn oracle_sid_round_trip_options_store_and_credential_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let jar = dir.path().join("oracle.jar");
+    std::fs::write(&jar, b"PK\x03\x04registered driver fixture").unwrap();
+    for host in ["db.example", "[2001:db8::10]"] {
+        let mut p = profile();
+        p.jdbc_url = format!("jdbc:oracle:thin:@{host}:1521:ORCL");
+        p.driver_class = "oracle.jdbc.OracleDriver".into();
+        p.driver_jars = vec![DriverJar::register(&jar).unwrap()];
+        p.public_properties.clear();
+        p.public_properties
+            .insert("oracle.net.CONNECT_TIMEOUT".into(), "5000".into());
+        p.username = "app".into();
+        p.validate().unwrap();
+        let endpoint = NetworkEndpoint::from_profile(&p).unwrap();
+        assert!(endpoint.oracle_sid);
+        assert!(!endpoint.oracle_tcps);
+        assert_eq!(endpoint.to_jdbc_url().unwrap(), p.jdbc_url);
+        let (_, options) = p.connection_options("separate-password").unwrap();
+        assert_eq!(options.url, p.jdbc_url);
+        assert_eq!(
+            options.properties.get("password").unwrap(),
+            "separate-password"
+        );
+        assert_eq!(
+            options
+                .properties
+                .get("oracle.net.CONNECT_TIMEOUT")
+                .unwrap(),
+            "5000"
+        );
+        assert!(
+            !options
+                .properties
+                .contains_key("oracle.net.ssl_server_dn_match")
+        );
+        assert!(
+            !serde_json::to_string(&p)
+                .unwrap()
+                .contains("separate-password")
+        );
+        let sid_key = p.credential_key();
+        let mut store = Store::open(dir.path().join("profiles.sqlite3")).unwrap();
+        p.secret_policy = SecretPolicy::OsStore;
+        store.save_profile(&p).unwrap();
+        let loaded = store
+            .profiles()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == p.id)
+            .unwrap();
+        assert_eq!(loaded.jdbc_url, p.jdbc_url);
+        assert!(NetworkEndpoint::from_profile(&loaded).unwrap().oracle_sid);
+        let mut service = endpoint.clone();
+        service.oracle_sid = false;
+        p.jdbc_url = service.to_jdbc_url().unwrap();
+        assert_ne!(sid_key, p.credential_key());
+        assert!(!NetworkEndpoint::from_profile(&p).unwrap().oracle_sid);
+        store.save_profile(&p).unwrap();
+        assert!(store.pending_secret_deletions().unwrap().contains(&sid_key));
+        let mut secure = endpoint;
+        secure.oracle_tcps = true;
+        assert!(
+            secure
+                .to_jdbc_url()
+                .unwrap_err()
+                .to_string()
+                .contains("TCP only")
+        );
+    }
+}
+
+#[test]
+fn oracle_sid_rejects_credentials_properties_malformed_and_tcps_shortcuts() {
+    for address in [
+        "host:1521:",
+        "host:0:ORCL",
+        "host:65536:ORCL",
+        "host:ORCL",
+        "user:secret@host:1521:ORCL",
+        "@host:1521:ORCL",
+        "host:1521/old/..:ORCL",
+        "host:+1521:ORCL",
+        "host:1521:ORCL?password=secret",
+        "host:1521:ORCL#fragment",
+        "host:1521:ORCL/path",
+        "host:1521:ORCL;option=x",
+        "::1:1521:ORCL",
+        "tcps://host:2484:ORCL",
+        "tcp://host:1521:ORCL",
+        "host:1521:(DESCRIPTION=x)",
+        " host:1521:ORCL",
+    ] {
+        let mut p = profile();
+        p.public_properties.clear();
+        p.jdbc_url = format!("jdbc:oracle:thin:@{address}");
+        p.driver_class = "oracle.jdbc.OracleDriver".into();
+        assert!(p.validate().is_err(), "accepted {address}");
+        assert!(
+            NetworkEndpoint::from_profile(&p).is_none(),
+            "parsed {address}"
+        );
+    }
+    let mut p = profile();
+    p.jdbc_url = "jdbc:oracle:thin:@host:1521:ORCL".into();
+    p.driver_class = "oracle.jdbc.OracleDriver".into();
+    for (key, value) in [
+        ("password", "secret"),
+        ("oracle.net.ssl_server_dn_match", "false"),
+        ("oracle.net.wallet_location", "file:///tmp/wallet.pem"),
+        ("unknown", "x"),
+    ] {
+        p.public_properties.clear();
+        p.public_properties.insert(key.into(), value.into());
+        assert!(p.validate().is_err());
+    }
+}

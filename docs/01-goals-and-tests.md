@@ -317,3 +317,7 @@ T-21 잠금 오류를 실제 로컬 SQLite에 주입한다. 이미 입력한 뒤
 T-25의 macOS 배포본은 압축을 풀어 Apple codesign의 전체 번들 무결성 검사도 통과해야 한다. 서명자 신원 및 공증 여부는 별도로 표시한다.
 
 T-23 시각 회귀 범위: 1044px 및 900px 창에서 실행/취소/commit/rollback가 잘리지 않고 도달 가능해야 한다. 실제 창의 밝음/어두움 테마에서 결과 헤더가 읽혀야 하며 native/custom titlebar 제어 중복이 없어야 한다. Windows custom X도 미저장 확인을 거친다.
+
+## Oracle SID 연결
+
+기본 Oracle 연결에서 호스트·포트·SID를 입력해 JDBC 연결을 열 수 있어야 한다. 검수 항목은 SID 주소의 생성과 고급 URL 왕복, 프로필 저장 후 재열기, 기존 서비스 이름과 TCPS 프로필 보존, 잘못된 SID·포트 거부, 실제 인스턴스 조회다. 네이티브 폼과 배포 패키지는 macOS ARM64와 Windows x64에서 실행한다.
