@@ -8,6 +8,13 @@ fn wait(worker: &ConnectionWorker) -> EventKind {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(e) = worker.poll() {
+            if matches!(e.kind, EventKind::Connected { .. }) {
+                assert_eq!(
+                    e.state.transaction,
+                    TransactionState::ManualIdle,
+                    "new worksheet must start manual without a test-side mode change"
+                );
+            }
             return e.kind;
         }
         assert!(Instant::now() < deadline, "actor timed out");
@@ -66,7 +73,6 @@ fn apply(
     run(
         w,
         Command::ApplyTable {
-            schema: s,
             updates,
             refresh,
             options: Default::default(),
@@ -104,10 +110,6 @@ fn sqlite_real_table_apply_is_atomic_and_does_not_commit_other_sql() {
     }
     let worker = ConnectionWorker::connect(runtime, profile, Credentials::new(""));
     assert!(matches!(wait(&worker), EventKind::Connected { .. }));
-    assert!(matches!(
-        run(&worker, Command::SetAutoCommit(false)),
-        EventKind::AutoCommitChanged
-    ));
     let (schema, original) = load(&worker);
     assert!(
         schema.readonly_reason.is_none(),
@@ -291,10 +293,6 @@ fn postgres_table_conflicts_preserve_other_columns_and_prior_work() {
         .unwrap();
     let worker = ConnectionWorker::connect(runtime, profile, Credentials::new(password));
     assert!(matches!(wait(&worker), EventKind::Connected { .. }));
-    assert!(matches!(
-        run(&worker, Command::SetAutoCommit(false)),
-        EventKind::AutoCommitChanged
-    ));
     let (s, original) = load_identity(&worker, &name);
     let mut d = CellDrafts::default();
     d.stage(&s, &original, 0, 2, Value::Text("would overwrite".into()))

@@ -85,7 +85,6 @@ impl JdbcBackend {
     }
     fn apply_table(
         &mut self,
-        _schema: crate::TableSchema,
         updates: Vec<crate::TableUpdate>,
         refresh: crate::TableUpdate,
         options: ExecuteOptions,

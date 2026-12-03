@@ -98,23 +98,12 @@ async fn native_stage_cell(
 async fn table_data_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), String> {
     h.action(cx, Connect).await?;
     ready_fixture(h, cx).await?;
-    if h.update(cx, |v, _, _| {
-        v.active_tab().unwrap().state.transaction == jdbc::TransactionState::AutoCommit
-    })? {
-        h.update(cx, |v, _, cx| {
-            v.submit_active(
-                core::Command::SetAutoCommit(false),
-                "fixture manual mode",
-                cx,
-            );
-        })?;
-        h.wait(cx, "manual table editing", |v, _| {
-            v.active_tab().is_some_and(|t| {
-                !t.busy && t.state.transaction == jdbc::TransactionState::ManualIdle
-            })
-        })
-        .await?;
-    }
+    require(
+        h.update(cx, |v, _, _| {
+            v.active_tab().unwrap().state.transaction == jdbc::TransactionState::ManualIdle
+        })?,
+        "New worksheet did not start in manual commit mode",
+    )?;
     h.sql(cx,"CREATE TABLE \"cell fixture\"(a INTEGER,b INTEGER,note TEXT,qty INTEGER CHECK(qty>0),PRIMARY KEY(a,b))").await?;
     h.sql(
         cx,

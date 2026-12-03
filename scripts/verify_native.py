@@ -66,6 +66,17 @@ if __name__=='__main__':
             'DB_WORKBENCH_TEST_CALLABLE_JAR': str((library/'target/test-fixtures/jdbc-fixtures.jar').resolve()),
         }), encoding='utf-8')
         subprocess.run([sys.executable, str(gui_runner), 'run'], cwd=ROOT, check=True)
+        actor_env = dict(os.environ,
+            DB_WORKBENCH_JAVA=str(resources / 'runtime/bin' / ('java.exe' if os.name == 'nt' else 'java')),
+            DB_WORKBENCH_WORKER=str(resources / 'worker/jdbc-worker.jar'),
+            DB_WORKBENCH_TEST_SQLITE_JAR=os.environ['JDBC_TEST_SQLITE_JAR'])
+        subprocess.run(['cargo', 'test', '--locked', '-p', 'db-core', '--test',
+                        'table_data_native', '--', '--ignored', '--nocapture', '--test-threads=1'],
+                       cwd=ROOT, env=actor_env, check=True, timeout=240)
+        report['table_data_actors'] = {
+            'status': 'pass', 'databases': ['SQLite', 'PostgreSQL'],
+            'runtime': 'extracted package', 'manual_default': 'asserted',
+            'checks': ['atomic batch', 'conflict', 'prior SQL preserved', 'Apply versus Commit observer']}
         report['native_sqlite_worksheet'] = json.loads((gui_evidence / 'result.json').read_text(encoding='utf-8'))
         worksheet_report = evidence / 'postgres-worksheet.json'
         subprocess.run([sys.executable, 'scripts/check_postgres_worksheet.py', '--runtime', str(resources),

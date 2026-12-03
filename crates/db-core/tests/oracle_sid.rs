@@ -291,7 +291,6 @@ fn oracle_table_cell_actor_uses_exact_predicates_and_manual_commit() {
         command(
             worker,
             Command::ApplyTable {
-                schema,
                 updates,
                 refresh,
                 options: Default::default(),

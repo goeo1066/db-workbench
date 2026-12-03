@@ -29,7 +29,6 @@ pub enum Command {
         options: ExecuteOptions,
     },
     ApplyTable {
-        schema: crate::TableSchema,
         updates: Vec<crate::TableUpdate>,
         refresh: crate::TableUpdate,
         options: ExecuteOptions,
@@ -160,11 +159,10 @@ impl SessionBackend for JdbcBackend {
             }
             Command::LoadTable { identity, options } => self.load_table(identity, options)?,
             Command::ApplyTable {
-                schema,
                 updates,
                 refresh,
                 options,
-            } => self.apply_table(schema, updates, refresh, options)?,
+            } => self.apply_table(updates, refresh, options)?,
             Command::Execute {
                 sql,
                 parameters,
