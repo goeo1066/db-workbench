@@ -58,13 +58,13 @@ def compile_msi(app, output, numeric_version, version):
         source = build / "payload.wxs"
         payload_fragment(app, source)
         subprocess.run(
-            [wix_tool("candle.exe"), "-nologo", "-arch", "x64",
+            [wix_tool("candle.exe"), "-nologo", "-arch", "x64", "-ext", "WixUIExtension",
              f"-dProductCode={product_code(version)}", f"-dMsiVersion={numeric_version}",
              f"-dIconPath={ROOT / 'assets/app-icon.ico'}", str(template), str(source)],
             cwd=build, check=True,
         )
         subprocess.run(
-            [wix_tool("light.exe"), "-nologo", "-spdb", "-out", str(output),
+            [wix_tool("light.exe"), "-nologo", "-spdb", "-ext", "WixUIExtension", "-cultures:en-us", "-out", str(output),
              "product.wixobj", "payload.wixobj"], cwd=build, check=True,
         )
 

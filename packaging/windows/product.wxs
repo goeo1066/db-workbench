@@ -7,6 +7,18 @@
     <MajorUpgrade Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of DB Workbench is installed."/>
     <MediaTemplate EmbedCab="yes"/>
+    <Property Id="MsiLogging" Value="voicewarmupx"/>
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR"/>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Open DB Workbench from the Start menu."/>
+    <UIRef Id="WixUI_InstallDir"/>
+    <UI>
+      <!-- MSI publishes the highest-order NewDialog event: skip the stock EULA
+           without replacing WiX progress, cancellation, error or Finish dialogs. -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog"
+               Value="InstallDirDlg" Order="10">NOT Installed</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog"
+               Value="WelcomeDlg" Order="10">1</Publish>
+    </UI>
     <Icon Id="WorkbenchIcon.ico" SourceFile="$(var.IconPath)"/>
     <Property Id="ARPPRODUCTICON" Value="WorkbenchIcon.ico"/>
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/goeo1066/db-workbench"/>
