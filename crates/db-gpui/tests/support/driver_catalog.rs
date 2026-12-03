@@ -262,7 +262,6 @@ async fn catalog_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> Resu
             "Relocation changed driver bytes",
         )?;
         let destination = destination.canonicalize().map_err(|e| e.to_string())?;
-        std::fs::remove_file(original).map_err(|e| e.to_string())?;
         h.action(cx, ShowDrivers).await?;
         h.wait(cx, "manager loaded for relocation", |v, _| {
             v.show_drivers && !v.driver_loading
@@ -330,12 +329,28 @@ async fn catalog_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> Resu
             h.rows(cx)? == original_backend,
             "Global driver update replaced an active database session",
         )?;
+        // Windows holds a loaded JAR open for the life of its JVM. The manager
+        // only registers the new path; it never requires deleting loaded files.
+        require(
+            original.is_file(),
+            "Manager unexpectedly removed the original driver",
+        )?;
         disconnected_fixture(h, cx).await?;
+        h.wait(cx, "original driver worker closed", |v, _| {
+            v.active_tab()
+                .is_some_and(|t| t.worker.is_none() && !t.busy)
+        })
+        .await?;
+        remove_catalog_original(original, cx).await?;
+        require(
+            !original.exists(),
+            "Fixture original remains after worker shutdown",
+        )?;
         for p in after.iter().filter(|p| p.dbms() == "postgresql") {
             catalog_connect_profile(h, cx, p).await?;
         }
         println!(
-            "PASS catalog-relocate: global manager updates both saved profiles, removed private original, Unicode relocated JAR, preserved secrets and independent vendor/version"
+            "PASS catalog-relocate: global manager updates both saved profiles, same active backend, worker shutdown then original removal, Unicode relocated JAR, preserved secrets and independent vendor/version"
         );
     } else if phase == "catalog-restart" {
         let profiles = catalog_profiles()?;
@@ -434,4 +449,29 @@ fn catalog_legacy_identity() -> Result<(), String> {
         "PASS catalog-legacy-identity: schema {version}->3, exact original credential identity, OS-store policy, empty deletion outbox, current relocated catalog path; no OS secret access"
     );
     Ok(())
+}
+
+async fn remove_catalog_original(path: &std::path::Path, cx: &mut AsyncApp) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match std::fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if cfg!(windows)
+                    && error.raw_os_error() == Some(32)
+                    && Instant::now() < deadline =>
+            {
+                // Retry only Windows ERROR_SHARING_VIOLATION while the closed
+                // worker's process handles finish draining; all other errors fail.
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Cannot remove isolated original after worker shutdown: {error}"
+                ));
+            }
+        }
+    }
 }
