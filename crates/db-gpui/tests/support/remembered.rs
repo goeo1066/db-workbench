@@ -160,7 +160,11 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
         })?;
         h.update(cx, |view, window, cx| view.test_connection(window, cx))?;
         h.wait(cx, "failed form test", |view, _| {
-            !view.storage_busy && view.test_worker.is_none()
+            !view.storage_busy
+                && !view.test_preparing
+                && view.test_worker.is_none()
+                && view.status_error
+                && view.status.starts_with("Connection test failed:")
         })
         .await?;
         retained_form_secret(h, cx, "wrong-form-fixture-password")?;
@@ -176,6 +180,7 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
         h.update(cx, |view, window, cx| view.test_connection(window, cx))?;
         h.wait(cx, "successful form test", |view, _| {
             !view.storage_busy
+                && !view.test_preparing
                 && view.test_worker.is_none()
                 && view.status.contains("Connection test succeeded")
         })
