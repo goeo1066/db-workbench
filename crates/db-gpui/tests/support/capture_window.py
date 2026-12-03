@@ -114,7 +114,7 @@ def main():
     worker = sys.argv[1] == '--worker'
     args = sys.argv[2:] if worker else sys.argv[1:]
     pid, output = int(args[0]), Path(args[1]).resolve()
-    if not output.parent.name.startswith('db-workbench-native-e2e-') or output.name not in ('light.png', 'dark.png', 'dark-narrow.png'):
+    if not output.parent.name.startswith('db-workbench-native-e2e-') or output.name not in ('light.png', 'dark.png', 'dark-narrow.png', 'layout-diagnostic.png'):
         raise RuntimeError('Capture destination must be the isolated fixture workspace')
     metadata = output.with_suffix('.capture.json')
     if worker:

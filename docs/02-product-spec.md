@@ -353,3 +353,5 @@ T-21 기존 파일 저장은 동일 사용자 프로세스들 사이에서도 �
 macOS 앱은 패키징 마지막에 인증서 없는 ad hoc 서명으로 Info.plist·아이콘·리소스를 함께 봉인한다. 그 후 모든 앱 파일의 SHA-256을 계산해 ZIP 안의 앱 옆에 manifest를 둔다. 이 순서로 서명과 인벤토리 사이의 자기 참조를 피한다. 원래 런타임의 공급사 서명은 그대로 검사한다.
 
 좁은 창에서는 SQL toolbar가 여러 줄로 감싸지며 고정 높이로 버튼을 잘라내지 않는다. TitleBar 공식 window options를 제품과 native fixture에 동일 적용하고 Windows window_control_area와 macOS native close는 기존 on_window_should_close → request_quit 확인 흐름을 유지한다. SQLite에는 Local file/In-memory를 표시하며 TLS는 네트워크 설정에만 붙인다. 공개 화면 예시는 테스트 전용 합성 데이터의 다중 행 JOIN/집계 실제 결과를 사용한다.
+
+최소 창 900×640에서도 결과 pane은 최소180px을 보장하며 SQL editor 최소140px과 함께 줄어든 공간을 나눈다. 검증 fixture의 최소 창 옵션도 제품과 같아야 하며, hosted 가시 범위가 비면 실제 geometry/창 캡처로 조사하고 검사 합격으로 전환하지 않는다.
