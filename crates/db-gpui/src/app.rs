@@ -101,6 +101,12 @@ struct PasswordRequest {
     reason: &'static str,
     session_only: bool,
 }
+#[derive(Clone, Copy)]
+enum ConnectionInputMode {
+    Test,
+    SavedCredentials,
+    Password { session_only: bool },
+}
 enum PreparedConnection {
     Ready(jdbc::RuntimeConfig, Credentials, Option<Credentials>),
     Prompt(&'static str, bool),
@@ -504,27 +510,43 @@ impl Workbench {
                 };
                 let remaining = store.cleanup_secrets(secrets.as_ref())?;
                 Ok::<_, core::CoreError>((profile, credential_result, remaining))
-            }).await;
+            })
+            .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.storage_busy = false;
                 match saved {
                     Ok((profile, credential_result, remaining)) => {
                         this.profiles.retain(|old| old.id != profile.id);
-                        this.profiles.push(profile.clone()); this.profiles.sort_by_key(|a| a.name.to_lowercase());
+                        this.profiles.push(profile.clone());
+                        this.profiles.sort_by_key(|a| a.name.to_lowercase());
                         this.selected_profile = Some(profile.id.clone());
-                        if let Some(tab) = this.active_tab_mut() && tab.worker.is_none() && !tab.busy { tab.profile = Some(profile); }
+                        if let Some(tab) = this.active_tab_mut() && tab.worker.is_none() && !tab.busy {
+                            tab.profile = Some(profile);
+                        }
                         let unchanged = this.form.as_ref().is_some_and(|form| form.snapshot(cx) == stamp);
-                        if credential_result.is_ok() && unchanged { this.form = None; this.focus_query(window, cx); }
-                        if let Err(error) = credential_result { this.message(format!("Connection settings saved, but the password was not saved. {error}. Your form remains open to retry."), true, cx); }
-                        else if remaining > 0 { this.message("Connection saved. Old OS credential cleanup needs retry.", true, cx); }
-                        else if !unchanged { this.message("Connection snapshot saved; newer form edits remain open.", false, cx); }
-                        else { this.message("Connection saved", false, cx); }
+                        if credential_result.is_ok() && unchanged {
+                            this.form = None;
+                            this.focus_query(window, cx);
+                        }
+                        if let Err(error) = credential_result {
+                            let message = format!(
+                                "Connection settings saved, but the password was not saved. {error}. Your form remains open to retry."
+                            );
+                            this.message(message, true, cx);
+                        } else if remaining > 0 {
+                            this.message("Connection saved. Old OS credential cleanup needs retry.", true, cx);
+                        } else if !unchanged {
+                            this.message("Connection snapshot saved; newer form edits remain open.", false, cx);
+                        } else {
+                            this.message("Connection saved", false, cx);
+                        }
                     }
                     Err(error) => this.message(error.to_string(), true, cx),
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 
     fn browse_sqlite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -729,9 +751,9 @@ impl Workbench {
             prompt.tab_id,
             prompt.profile,
             password,
-            false,
-            true,
-            prompt.session_only,
+            ConnectionInputMode::Password {
+                session_only: prompt.session_only,
+            },
             cx,
         );
     }
@@ -744,20 +766,25 @@ impl Workbench {
         test: bool,
         cx: &mut Context<Self>,
     ) {
-        self.prepare_connection_input(tab_id, profile, entered, test, false, false, cx);
+        let mode = if test {
+            ConnectionInputMode::Test
+        } else {
+            ConnectionInputMode::SavedCredentials
+        };
+        self.prepare_connection_input(tab_id, profile, entered, mode, cx);
     }
 
-    #[allow(clippy::too_many_arguments)] // Keeps the existing connection entry point compatible with native workflow tests.
     fn prepare_connection_input(
         &mut self,
         tab_id: u64,
         profile: Profile,
         entered: Credentials,
-        test: bool,
-        explicit: bool,
-        session_only: bool,
+        mode: ConnectionInputMode,
         cx: &mut Context<Self>,
     ) {
+        let test = matches!(mode, ConnectionInputMode::Test);
+        let explicit = matches!(mode, ConnectionInputMode::Password { .. });
+        let session_only = matches!(mode, ConnectionInputMode::Password { session_only: true });
         if test && (self.test_preparing || self.test_worker.is_some()) {
             return;
         }
@@ -806,52 +833,97 @@ impl Workbench {
             let prepared = cx.background_spawn(async move {
                 let profile = preparing_profile;
                 let entered_explicitly = explicit || !entered.expose().is_empty();
-                let credentials = if profile.dialect() == jdbc::SqlDialect::SQLite || entered_explicitly { entered }
-                else {
+                let credentials = if profile.dialect() == jdbc::SqlDialect::SQLite || entered_explicitly {
+                    entered
+                } else {
                     let store = Store::open_default()?;
                     let cache = cache.lock().map_err(|_| core::CoreError::SecretStore)?;
                     match store.saved_password(&profile, &cache, secrets.as_ref()) {
                         Ok(Some(password)) => password,
-                        Ok(None) => return Ok(PreparedConnection::Prompt("Enter the password for this connection.", false)),
-                        Err(core::CoreError::SecretStore) => return Ok(PreparedConnection::Prompt("Secure storage could not be read. Enter a password for this session only.", true)),
+                        Ok(None) => {
+                            return Ok(PreparedConnection::Prompt(
+                                "Enter the password for this connection.",
+                                false,
+                            ));
+                        }
+                        Err(core::CoreError::SecretStore) => {
+                            return Ok(PreparedConnection::Prompt(
+                                "Secure storage could not be read. Enter a password for this session only.",
+                                true,
+                            ));
+                        }
                         Err(error) => return Err(error),
                     }
                 };
-                let remember = (entered_explicitly && !session_only && !test && profile.secret_policy != SecretPolicy::Never)
+                let remember = (entered_explicitly
+                    && !session_only
+                    && !test
+                    && profile.secret_policy != SecretPolicy::Never)
                     .then(|| Credentials::new(credentials.expose()));
                 Ok::<_, core::CoreError>(PreparedConnection::Ready(RuntimePaths::discover()?.config(), credentials, remember))
-            }).await;
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
-                if test { this.test_preparing = false; }
-                else if !this.tabs.iter().any(|tab| tab.id == tab_id && tab.busy && tab.connection_attempt == attempt
-                    && tab.profile.as_ref().is_some_and(|current| current.credential_key() == profile.credential_key())) {
-                    this.message("Connection preparation was cancelled because the worksheet changed.", false, cx); return;
+                if test {
+                    this.test_preparing = false;
+                } else if !this.tabs.iter().any(|tab| {
+                    tab.id == tab_id
+                        && tab.busy
+                        && tab.connection_attempt == attempt
+                        && tab.profile.as_ref().is_some_and(|current| {
+                            current.credential_key() == profile.credential_key()
+                        })
+                }) {
+                    this.message("Connection preparation was cancelled because the worksheet changed.", false, cx);
+                    return;
                 }
                 match prepared {
                     Ok(PreparedConnection::Ready(runtime, credentials, remember)) => {
                         if test {
-                            this.test_worker = Some(ConnectionWorker::connect(runtime, profile, credentials)); this.test_connected = false;
+                            this.test_worker = Some(ConnectionWorker::connect(runtime, profile, credentials));
+                            this.test_connected = false;
                         } else if let Some(tab) = this.tab_mut(tab_id) {
-                            tab.connection_auth = Some(PendingConnectionAuth { profile: profile.clone(), password: remember, session_only });
+                            tab.connection_auth = Some(PendingConnectionAuth {
+                                profile: profile.clone(),
+                                password: remember,
+                                session_only,
+                            });
                             tab.worker = Some(ConnectionWorker::connect(runtime, profile, credentials));
-                            tab.started = Some(Instant::now()); tab.status = "Connecting…".into(); tab.error = false;
+                            tab.started = Some(Instant::now());
+                            tab.status = "Connecting…".into();
+                            tab.error = false;
                         }
                     }
                     Ok(PreparedConnection::Prompt(reason, session_only)) => {
-                        if test { this.message(reason, session_only, cx); }
-                        else {
-                            if let Some(tab) = this.tab_mut(tab_id) { tab.busy = false; tab.status = reason.into(); tab.error = session_only; }
-                            this.password_requests.push(PasswordRequest { tab_id, profile, reason, session_only });
+                        if test {
+                            this.message(reason, session_only, cx);
+                        } else {
+                            if let Some(tab) = this.tab_mut(tab_id) {
+                                tab.busy = false;
+                                tab.status = reason.into();
+                                tab.error = session_only;
+                            }
+                            this.password_requests.push(PasswordRequest {
+                                tab_id,
+                                profile,
+                                reason,
+                                session_only,
+                            });
                         }
                     }
                     Err(error) => {
-                        if !test && let Some(tab) = this.tab_mut(tab_id) { tab.busy = false; tab.status = error.to_string(); tab.error = true; }
+                        if !test && let Some(tab) = this.tab_mut(tab_id) {
+                            tab.busy = false;
+                            tab.status = error.to_string();
+                            tab.error = true;
+                        }
                         this.message(error.to_string(), true, cx);
                     }
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 
     fn remember_connected_password(
@@ -867,9 +939,18 @@ impl Workbench {
                 let mut store = Store::open_default()?;
                 let mut cache = cache.lock().map_err(|_| core::CoreError::SecretStore)?;
                 store.remember_password(&profile, password, &mut cache, secrets.as_ref())
-            }).await;
-            if let Err(error) = saved { let _ = this.update(cx, |this, cx| this.message(format!("Connected, but the password was not saved. {error}. This session remains connected."), true, cx)); }
-        }).detach();
+            })
+            .await;
+            if let Err(error) = saved {
+                let _ = this.update(cx, |this, cx| {
+                    let message = format!(
+                        "Connected, but the password was not saved. {error}. This session remains connected."
+                    );
+                    this.message(message, true, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn test_connection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
