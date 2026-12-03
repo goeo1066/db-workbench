@@ -1820,6 +1820,22 @@ impl Workbench {
         true
     }
 
+    fn copy_grid_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else { return };
+        let table = tab.grid.read(cx);
+        let TableSelection::Cell(row, column) = table.selection() else {
+            self.copy_result(cx);
+            return;
+        };
+        match table.delegate().cell_text_to_copy(row, column) {
+            Ok(value) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(value));
+                self.message("Cell value copied", false, cx);
+            }
+            Err(error) => self.message(error, true, cx),
+        }
+    }
+
     fn copy_result(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
@@ -3173,7 +3189,11 @@ impl Workbench {
                         .child(Button::new("inspect-cell").xsmall().ghost().label("Inspect cell").disabled(rows == 0).on_click(cx.listener(|this, _, window, cx| this.inspect_cell(window, cx))))
                         .child(Button::new("copy-result").xsmall().ghost().label("Copy selection").disabled(rows == 0).on_click(cx.listener(|this, _, _, cx| this.copy_result(cx))))
                         .child(Button::new("fetch-next").xsmall().label("Next page").disabled(!can_fetch).on_click(cx.listener(|this, _, _, cx| this.fetch_next(cx)))))
-                    .child(div().flex_1().min_h_0().when(has_result, |el| el.child(DataTable::new(&grid))).when(!has_result, |el| el.child(div().size_full().v_flex().gap_2().items_center().justify_center().text_color(cx.theme().muted_foreground).child(div().text_lg().child("Your query results appear here")))))
+                    .child(div().flex_1().min_h_0()
+                        .when(has_result, |el| el.key_context("ResultGrid")
+                            .on_action(cx.listener(|this, _: &CopyGridSelection, _, cx| this.copy_grid_selection(cx)))
+                            .child(DataTable::new(&grid)))
+                        .when(!has_result, |el| el.child(div().size_full().v_flex().gap_2().items_center().justify_center().text_color(cx.theme().muted_foreground).child(div().text_lg().child("Your query results appear here")))))
                     .child(div().px_4().py_2().border_t_1().border_color(cx.theme().border).flex().items_center().justify_between().text_xs().text_color(cx.theme().muted_foreground)
                         .child(format!("{rows} rows loaded · {:.1} MiB{}", bytes as f64 / (1024. * 1024.), if limited { " · LIMIT REACHED" } else { "" }))
                         .child(format!("{:.2}s", elapsed.as_secs_f64())))))))
