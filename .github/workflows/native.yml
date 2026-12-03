@@ -75,7 +75,20 @@ jobs:
         run: |
           cargo build --locked --release -p db-gpui
           python crates/db-gpui/tests/support/ci_native.py build
+      - name: Check out the published schema-v2 app for the upgrade fixture
+        uses: actions/checkout@v4
+        with:
+          repository: goeo1066/db-workbench
+          ref: 3bd91b4bddb85feef26387c7345126187db0eb33
+          path: workbench-schema-v2
+      - name: Compile the previous application workflow against matching sources
+        working-directory: workbench-schema-v2
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/db-workbench/target
+        run: python crates/db-gpui/tests/support/ci_native.py build
       - name: Run native integration and package extracted application
+        env:
+          DB_WORKBENCH_LEGACY_FIXTURE_CONFIG: ${{ github.workspace }}/workbench-schema-v2/target/gui-evidence/environment.json
         run: python ../jdbc-for-rust/scripts/ci_native.py --extra-command python scripts/verify_native.py --library-repo ../jdbc-for-rust
       - name: Build Windows Installer from the verified portable payload
         if: runner.os == 'Windows'
@@ -83,16 +96,16 @@ jobs:
       - name: Install, upgrade and uninstall on Windows
         if: runner.os == 'Windows'
         run: python scripts/verify_windows_msi.py target/packages/windows-x86_64/db-workbench-windows-x86_64.msi target/packages/windows-x86_64/DBWorkbench target/installer-evidence
-      - name: Fetch the verified public alpha.4 upgrade baseline for newer MSI versions
+      - name: Fetch the verified public alpha.5 upgrade baseline for newer MSI versions
         if: runner.os == 'Windows'
-        run: python scripts/fetch_msi_upgrade_baseline.py target/upgrade-baseline/alpha4.msi
+        run: python scripts/fetch_msi_upgrade_baseline.py target/upgrade-baseline/alpha5.msi
       - name: Verify full interactive Windows setup and persistent Finish
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $previous = @()
-          if (Test-Path target/upgrade-baseline/alpha4.msi) {
-            $previous = @('--previous-msi', 'target/upgrade-baseline/alpha4.msi', '--previous-version', '0.1.0-alpha.4')
+          if (Test-Path target/upgrade-baseline/alpha5.msi) {
+            $previous = @('--previous-msi', 'target/upgrade-baseline/alpha5.msi', '--previous-version', '0.1.0-alpha.5')
           }
           python scripts/verify_windows_msi_interactive.py target/packages/windows-x86_64/db-workbench-windows-x86_64.msi target/packages/windows-x86_64/DBWorkbench target/installer-evidence/interactive @previous
       - name: Upload Windows Installer and validation record

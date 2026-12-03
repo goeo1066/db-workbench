@@ -1,3 +1,5 @@
+#[path = "driver_catalog.rs"]
+mod driver_catalog;
 #[path = "recovery.rs"]
 mod recovery;
 pub use recovery::RecoverySession;
@@ -165,7 +167,7 @@ impl Store {
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(storage)?;
-        if version > 2 {
+        if version > 3 {
             return Err(CoreError::Storage(
                 "State database belongs to a newer version; it was not modified".into(),
             ));
@@ -188,24 +190,13 @@ impl Store {
                 }
                 tx.execute_batch("CREATE TABLE profiles(id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE preferences(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL); CREATE TABLE secret_deletions(credential_key TEXT PRIMARY KEY); CREATE TABLE keybindings(action TEXT PRIMARY KEY, chord TEXT NOT NULL);").map_err(storage)?;
                 tx.execute_batch(DRAFT_SCHEMA).map_err(storage)?;
-            } else if current != 2 {
+            } else if current != 2 && current != 3 {
                 return Err(storage("schema changed during initialization"));
             }
             tx.commit().map_err(storage)?;
         } else if version == 1 {
             // Capture a consistent snapshot, including committed WAL pages.
-            let backup_path = path.with_added_extension(format!("v1-{}.bak", uuid::Uuid::new_v4()));
-            let mut options = fs::OpenOptions::new();
-            options.create_new(true).write(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            options.open(&backup_path).map_err(storage)?;
-            connection
-                .backup(rusqlite::MAIN_DB, &backup_path, None)
-                .map_err(storage)?;
+            backup_state(&connection, &path)?;
             let tx = connection
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(storage)?;
@@ -214,10 +205,16 @@ impl Store {
                 .map_err(storage)?;
             if current == 1 {
                 tx.execute_batch(DRAFT_SCHEMA).map_err(storage)?;
-            } else if current != 2 {
+            } else if current != 2 && current != 3 {
                 return Err(storage("schema changed during migration"));
             }
             tx.commit().map_err(storage)?;
+        }
+        if version < 3 {
+            if version != 0 {
+                backup_state(&connection, &path)?;
+            }
+            driver_catalog::migrate(&mut connection)?;
         }
         connection
             .pragma_update(None, "secure_delete", true)
@@ -253,18 +250,14 @@ impl Store {
         &self.path
     }
     pub fn profiles(&self) -> CoreResult<Vec<Profile>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT body FROM profiles ORDER BY id")
-            .map_err(storage)?;
-        let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(storage)?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.connection,
+            rusqlite::TransactionBehavior::Deferred,
+        )
+        .map_err(storage)?;
         let mut profiles = Vec::new();
-        for row in rows {
-            let profile: Profile = serde_json::from_str(&row.map_err(storage)?).map_err(storage)?;
-            profile.validate()?;
-            profiles.push(profile);
+        for profile in driver_catalog::raw_profiles(&tx)? {
+            profiles.push(driver_catalog::resolve(&tx, &profile)?);
         }
         profiles.sort_by_key(|a| a.name.to_lowercase());
         Ok(profiles)
@@ -274,37 +267,17 @@ impl Store {
     }
     /// Return the saved profile with its registered credential binding.
     pub fn save_registered_profile(&mut self, profile: &Profile) -> CoreResult<Profile> {
-        profile.validate()?;
-        let mut profile = profile.clone();
-        for jar in &mut profile.driver_jars {
-            jar.credential_path = None;
-        }
         let tx = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
-        if let Some(old) = registered_profile(&tx, &profile.id)? {
-            if old.secret_policy == profile.secret_policy
-                && profile.secret_policy != SecretPolicy::Never
-                && old.same_credential_target(&profile)
-            {
-                for (jar, previous) in profile.driver_jars.iter_mut().zip(&old.driver_jars) {
-                    let original = previous.credential_path.as_ref().unwrap_or(&previous.path);
-                    if &jar.path != original {
-                        jar.credential_path = Some(original.clone());
-                    }
-                }
-            }
-            if old.secret_policy == SecretPolicy::OsStore
-                && (old.credential_key() != profile.credential_key()
-                    || profile.secret_policy != SecretPolicy::OsStore)
-            {
-                tx.execute(
-                    "INSERT OR IGNORE INTO secret_deletions VALUES(?1)",
-                    [old.credential_key()],
-                )
-                .map_err(storage)?;
-            }
+        let old = registered_profile(&tx, &profile.id)?;
+        let mut profile = driver_catalog::bind_for_save(&tx, profile, old.as_ref())?;
+        for jar in &mut profile.driver_jars {
+            jar.credential_path = None;
+        }
+        if let Some(old) = old {
+            driver_catalog::preserve_credentials(&tx, &old, &mut profile)?;
         }
         let body = serde_json::to_string(&profile).map_err(storage)?;
         tx.execute(
@@ -320,21 +293,14 @@ impl Store {
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
-        let old: Option<String> = tx
-            .query_row("SELECT body FROM profiles WHERE id=?1", [id], |row| {
-                row.get(0)
-            })
-            .optional()
+        if let Some(old) = registered_profile(&tx, id)?
+            && old.secret_policy == SecretPolicy::OsStore
+        {
+            tx.execute(
+                "INSERT OR IGNORE INTO secret_deletions VALUES(?1)",
+                [old.credential_key()],
+            )
             .map_err(storage)?;
-        if let Some(old) = old {
-            let old: Profile = serde_json::from_str(&old).map_err(storage)?;
-            if old.secret_policy == SecretPolicy::OsStore {
-                tx.execute(
-                    "INSERT OR IGNORE INTO secret_deletions VALUES(?1)",
-                    [old.credential_key()],
-                )
-                .map_err(storage)?;
-            }
         }
         tx.execute("DELETE FROM profiles WHERE id=?1", [id])
             .map_err(storage)?;
@@ -555,10 +521,15 @@ fn registered_profile(connection: &Connection, id: &str) -> CoreResult<Option<Pr
         })
         .optional()
         .map_err(storage)?;
-    body.as_deref()
+    let profile: Option<Profile> = body
+        .as_deref()
         .map(serde_json::from_str)
         .transpose()
-        .map_err(storage)
+        .map_err(storage)?;
+    if profile.as_ref().is_some_and(|profile| profile.id != id) {
+        return Err(storage("profile row identity mismatch"));
+    }
+    Ok(profile)
 }
 
 fn registered_credentials(
@@ -618,5 +589,35 @@ fn read_drafts(connection: &Connection) -> CoreResult<Vec<Draft>> {
     })
     .map_err(storage)?
     .collect::<Result<_, _>>()
+    .map_err(storage)
+}
+
+/// Name a consistent SQLite snapshot from the version actually copied, even if
+/// another process completed migration between our initial read and the backup.
+fn backup_state(connection: &Connection, path: &Path) -> CoreResult<()> {
+    let suffix = uuid::Uuid::new_v4();
+    let temporary = path.with_added_extension(format!("snapshot-{suffix}.bak"));
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(&temporary).map_err(storage)?;
+    connection
+        .backup(rusqlite::MAIN_DB, &temporary, None)
+        .map_err(storage)?;
+    let snapshot =
+        Connection::open_with_flags(&temporary, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(storage)?;
+    let version: i64 = snapshot
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(storage)?;
+    drop(snapshot);
+    fs::rename(
+        &temporary,
+        path.with_added_extension(format!("v{version}-{suffix}.bak")),
+    )
     .map_err(storage)
 }

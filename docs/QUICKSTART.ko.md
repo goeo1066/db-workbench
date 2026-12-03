@@ -8,10 +8,18 @@ macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64에서는 릴
 
 공개 릴리스의 `SHA256SUMS`와 내려받은 MSI 또는 ZIP의 SHA-256을 대조할 수 있다. macOS는 `shasum -a 256 파일명.zip`, Windows PowerShell은 `Get-FileHash 파일명.zip -Algorithm SHA256`을 사용한다. Mac 미리보기에는 앱 파일 무결성을 확인하는 ad hoc 서명이 있고, Apple Developer ID·공증과 Windows 배포자 서명은 없다. macOS에서 개발자를 확인할 수 없다는 메시지가 표시될 때의 운영체제 절차는 Apple 안내에서 확인할 수 있다. [Apple의 Mac 앱 열기 안내](https://support.apple.com/ko-kr/102445)
 
+## DBMS별 JDBC 드라이버 관리
+
+**Connections → Drivers… → Register driver**에서 이름(예: `Oracle ojdbc17`), DBMS(`oracle`), JDBC 클래스(`oracle.jdbc.OracleDriver`)를 입력한다. **Choose files…**로 로컬 JAR을 선택한 다음 **Save driver**를 누른다. 의존 JAR이 있다면 한 줄에 하나씩 필요한 순서대로 등록한다.
+
+- 처음 등록한 드라이버가 그 DBMS의 기본값이 된다. 새 연결에서 Oracle을 선택하면 이 드라이버를 사용한다. 여러 버전을 함께 쓰려면 다른 이름으로 등록하고 연결에서 필요한 버전을 선택한다.
+- 공통 파일을 옮겼다면 **Drivers… → Edit**에서 해당 정의의 JAR 경로를 바꾼다. 관리 화면에 표시된 연결들이 다음 접속부터 새 경로를 사용한다. 열린 세션과 진행 중인 트랜잭션은 그대로 이어진다.
+- 기본 드라이버를 바꿔도 기존 연결은 자신이 선택한 버전을 사용한다. 기존 프로필은 업그레이드하면서 자동으로 연결되며 서로 다른 클래스·경로·파일 순서를 쓰던 구성은 별도로 유지된다. 사용 중인 정의를 삭제하려면 먼저 해당 연결을 다른 드라이버로 전환한다.
+
 ## SQLite로 시작하기
 
 1. Connections 옆의 **+**를 누르고 SQLite를 선택한다.
-2. **Choose files…**로 [Xerial SQLite JDBC](https://github.com/xerial/sqlite-jdbc/releases)의 JAR을 등록한다. 드라이버 클래스는 `org.sqlite.JDBC`다.
+2. 등록한 SQLite 드라이버를 선택한다. 처음이라면 [Xerial SQLite JDBC](https://github.com/xerial/sqlite-jdbc/releases)의 JAR을 등록한다. 드라이버 클래스는 `org.sqlite.JDBC`다.
 3. 서버 없이 시험하려면 JDBC URL에 `jdbc:sqlite::memory:`를 입력한다. 파일로 남기려면 `jdbc:sqlite:` 뒤에 데이터베이스 파일의 절대 경로를 입력한다.
 4. **Test connection**으로 확인하고 프로필을 저장한 뒤 워크시트에서 **Connect**를 누른다.
 5. `SELECT 1 AS answer, '안녕하세요' AS message`를 입력하고 macOS에서 **⌘ Enter**, Windows에서 **Ctrl Enter**를 누른다. 결과표에서 열 이름과 첫 행을 확인한다.
@@ -31,7 +39,7 @@ macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64에서는 릴
 
 사용자명과 비밀번호는 전용 필드에 입력한다. 추가 창에서 연결 테스트를 해도 입력한 비밀번호는 마스킹된 채 남는다. **Remember password → OS secure store**로 저장하면 다음 접속에서 키체인이나 Windows 자격 증명 관리자의 값을 사용한다. 이전 버전에서 값이 저장되지 않았다면 연결을 편집해 한 번 입력하고 저장한다. PostgreSQL 기본 TLS 모드는 `verify-full`이다. 사설 인증기관을 쓰면 프로필에서 CA 파일 경로를 지정한다. 호스트명은 인증서에 등록된 이름과 일치해야 한다.
 
-같은 JAR 파일을 다른 폴더로 옮겼다면 **Connections → Edit**에서 JAR 경로만 바꾼다. 비밀번호 칸을 비워 둔 채 테스트하고 저장해도 기존 비밀번호를 사용한다. 드라이버 파일의 내용이나 로딩 순서, DB 접속 대상 또는 사용자가 바뀌면 새 자격 증명을 입력한다.
+같은 JAR 파일을 다른 폴더로 옮겼다면 **Connections → Drivers… → Edit**에서 공유 JAR 경로를 바꾼다. 비밀번호 칸을 비워 둔 채 테스트하고 저장해도 기존 비밀번호를 사용한다. 드라이버 파일의 내용이나 로딩 순서, DB 접속 대상 또는 사용자가 바뀌면 새 자격 증명을 입력한다.
 
 인스턴스 SID를 받았다면 **Oracle → Basic connection → SID**를 선택하고 호스트·포트·SID를 입력한 뒤 **Test connection**을 누른다. 고급 URL에 위 SID 예시를 직접 입력해도 된다. 특정 PDB에 접속할 때는 해당 PDB의 서비스 이름을 선택한다.
 

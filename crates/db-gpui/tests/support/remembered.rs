@@ -136,6 +136,10 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
         profile.name = "Remembered login synthetic fixture".into();
         profile.secret_policy = SecretPolicy::OsStore;
         h.action(cx, NewConnection).await?;
+        h.wait(cx, "connection driver options loaded", |view, _| {
+            !view.driver_loading
+        })
+        .await?;
         h.update(cx, |view, window, cx| {
             view.form = Some(ConnectionForm::new(profile.clone(), window, cx));
             let form = view.form.as_ref().unwrap();
@@ -329,6 +333,10 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
         profile.jdbc_url = "jdbc:postgresql://127.0.0.1:1/offline_fixture".into();
         profile.secret_policy = SecretPolicy::OsStore;
         h.action(cx, NewConnection).await?;
+        h.wait(cx, "connection driver options loaded", |view, _| {
+            !view.driver_loading
+        })
+        .await?;
         h.update(cx, |view, window, cx| {
             view.form = Some(ConnectionForm::new(profile, window, cx));
             view.form
@@ -438,11 +446,13 @@ async fn relocate_remembered_driver(h: &NativeHarness, cx: &mut AsyncApp) -> Res
     std::fs::remove_file(source).map_err(|e| e.to_string())?;
     h.action(cx, EditConnection).await?;
     h.wait(cx, "saved connection edit form", |view, _| {
-        view.form.is_some()
+        view.form.is_some() && !view.driver_loading
     })
     .await?;
     retained_form_secret(h, cx, "")?;
     h.update(cx, |view, window, cx| {
+        // The actual local-JAR option is required for migrated managed profiles.
+        view.select_driver(None, window, cx);
         let form = view.form.as_ref().unwrap();
         let length = form.jars.read(cx).value().encode_utf16().count();
         let mut input = ElementInputHandler::new(window.bounds(), form.jars.clone());

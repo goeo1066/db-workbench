@@ -12,24 +12,24 @@ class BaselineTests(unittest.TestCase):
         return patch.object(baseline.tomllib, "loads", return_value={"workspace": {
             "metadata": {"windows-installer": {"product-version": value}}}})
 
-    def test_current_alpha4_does_not_download_or_install_itself(self):
-        with self.version("0.1.4"), patch.object(baseline.urllib.request, "urlopen") as download:
-            self.assertFalse(baseline.fetch(Path("unused-alpha4.msi")))
+    def test_current_alpha5_does_not_download_or_install_itself(self):
+        with self.version("0.1.5"), patch.object(baseline.urllib.request, "urlopen") as download:
+            self.assertFalse(baseline.fetch(Path("unused-alpha5.msi")))
             download.assert_not_called()
 
     def test_new_version_verifies_frozen_url_bytes_and_cached_reuse(self):
         data = b"synthetic installer fixture"
         digest = hashlib.sha256(data).hexdigest()
-        with tempfile.TemporaryDirectory() as temporary, self.version("0.1.5"), patch.object(baseline, "SHA256", digest), patch.object(baseline.urllib.request, "urlopen", return_value=io.BytesIO(data)) as download:
-            destination = Path(temporary) / "alpha4.msi"
+        with tempfile.TemporaryDirectory() as temporary, self.version("0.1.6"), patch.object(baseline, "SHA256", digest), patch.object(baseline.urllib.request, "urlopen", return_value=io.BytesIO(data)) as download:
+            destination = Path(temporary) / "alpha5.msi"
             self.assertTrue(baseline.fetch(destination))
             self.assertTrue(baseline.fetch(destination))
             download.assert_called_once_with(baseline.URL, timeout=60)
             self.assertEqual(destination.read_bytes(), data)
 
     def test_hash_mismatch_fails_without_overwriting_or_redownloading(self):
-        with tempfile.TemporaryDirectory() as temporary, self.version("0.1.5"), patch.object(baseline.urllib.request, "urlopen") as download:
-            destination = Path(temporary) / "alpha4.msi"
+        with tempfile.TemporaryDirectory() as temporary, self.version("0.1.6"), patch.object(baseline.urllib.request, "urlopen") as download:
+            destination = Path(temporary) / "alpha5.msi"
             destination.write_bytes(b"wrong bytes")
             with self.assertRaises(ValueError):
                 baseline.fetch(destination)
