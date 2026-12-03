@@ -1691,7 +1691,11 @@ impl Workbench {
                     core::EventKind::Committed => {
                         tab.routine_boundary = false;
                         if let Some(table) = tab.table_data.as_mut() {
-                            table.stale = true;
+                            // Unsent drafts retain their original PK/value predicates across
+                            // transaction boundaries; conflicts are checked on the next Apply.
+                            if table.drafts.is_empty() {
+                                table.stale = true;
+                            }
                             table.applied = false;
                         }
                         tab.metadata_result_id = None;
@@ -1701,7 +1705,11 @@ impl Workbench {
                     core::EventKind::RolledBack => {
                         tab.routine_boundary = false;
                         if let Some(table) = tab.table_data.as_mut() {
-                            table.stale = true;
+                            // Unsent drafts retain their original PK/value predicates across
+                            // transaction boundaries; conflicts are checked on the next Apply.
+                            if table.drafts.is_empty() {
+                                table.stale = true;
+                            }
                             table.applied = false;
                         }
                         tab.metadata_result_id = None;

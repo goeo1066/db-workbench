@@ -242,6 +242,46 @@ async fn table_data_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Str
         })?,
         "Commit submitted or lost unsent drafts",
     )?;
+    require(
+        h.update(cx, |v, _, _| {
+            Workbench::table_can_edit(v.active_tab().unwrap())
+        })?,
+        "Commit stranded preserved drafts in stale state",
+    )?;
+    h.action(cx, Rollback).await?;
+    h.wait(cx, "rollback preserves editable drafts", |v, _| {
+        !v.active_tab().unwrap().busy
+    })
+    .await?;
+    require(
+        h.update(cx, |v, _, _| {
+            let tab = v.active_tab().unwrap();
+            Workbench::table_can_edit(tab) && tab.table_data.as_ref().unwrap().drafts.len() == 2
+        })?,
+        "Rollback stranded or discarded unsent drafts",
+    )?;
+    native_stage_cell(h, cx, 1, 3, Some("3")).await?;
+    h.update(cx, |v, _, cx| v.apply_table_drafts(cx))?;
+    h.wait(cx, "preserved drafts apply in fresh transaction", |v, _| {
+        v.active_tab().is_some_and(|tab| {
+            !tab.busy
+                && tab
+                    .table_data
+                    .as_ref()
+                    .is_some_and(|data| data.applied && data.drafts.is_empty())
+        })
+    })
+    .await?;
+    h.action(cx, Rollback).await?;
+    h.wait(cx, "rollback newly applied drafts", |v, _| {
+        !v.active_tab().unwrap().busy
+    })
+    .await?;
+    require(
+        table_observe(h, cx, "SELECT qty FROM \"cell fixture\" WHERE b=2").await?
+            == vec![vec![jdbc::Value::Int32(2)]],
+        "Rollback did not undo the later Apply",
+    )?;
     h.update(cx, |v, _, cx| {
         v.discard_table_drafts(cx);
         v.refresh_table_data(cx);

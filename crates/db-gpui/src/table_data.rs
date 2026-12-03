@@ -456,6 +456,7 @@ impl Workbench {
         {
             return false;
         }
+        let continue_quit = self.quitting;
         let weak = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, _| {
             let weak = weak.clone();
@@ -469,6 +470,7 @@ impl Workbench {
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     let _ = weak.update(cx, |view, cx| {
+                        view.quitting = continue_quit;
                         if let Some(tab) = view.tab_mut(id) {
                             if let Some(table) = tab.table_data.as_mut() {
                                 table.drafts.clear();
