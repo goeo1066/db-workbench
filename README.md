@@ -4,7 +4,7 @@
 
 DB Workbench is a native desktop SQL client written in Rust. Each worksheet owns a JDBC session in a separate Java process. Open two tabs to work with independent transactions. The sidebar shows connections and database objects, and the result grid loads data a page at a time.
 
-[한국어 사용 안내](docs/QUICKSTART.ko.md) · [주요 DB 클라이언트 4종 기능 비교](docs/CLIENT-COMPARISON.ko.md) · [기능별 검수 결과](docs/04-acceptance-review.md) · [다음 워크시트 편집 기능 기획](docs/WORKSHEET-EDITING-PLAN.ko.md)
+[한국어 사용 안내](docs/QUICKSTART.ko.md) · [주요 DB 클라이언트 4종 기능 비교](docs/CLIENT-COMPARISON.ko.md) · [기능별 검수 결과](docs/04-acceptance-review.md) · [워크시트 편집 기능과 검수 기준](docs/WORKSHEET-EDITING-PLAN.ko.md)
 
 ![A SQLite worksheet and its result grid on Windows in dark mode](docs/screenshots/windows-dark.png)
 
@@ -26,6 +26,9 @@ In a basic Oracle Thin connection, choose **Service name** for a service such as
 ## Work with connections
 
 - **Transactions.** Transactional worksheets start in manual mode. Commit makes pending changes visible to other sessions. Rollback discards them. The Auto setting applies only to the current session. Drivers without transactions display Auto only. Check the tab's transaction state before disconnecting. Following a broken connection, verify the outcome of a write on the server.
+- **Multi-caret SQL editing.** Add a caret with Option/Alt+Shift+Click. Select the next occurrence with Ctrl+G on macOS or Alt+J on Windows. Undo reverses one edit across the selections. Esc returns to one caret so you can execute a statement.
+- **Table data.** Choose **Open data** on a table with a verified primary key. Double-click an editable cell or press F2, keep the draft, then choose **Apply**. The change stays pending in the worksheet transaction until you choose **Commit**. A failed batch rolls back to its savepoint and keeps earlier worksheet changes.
+- **Oracle routine results.** Choose **Call routine…**, enter the signature and review it before running. Each returned SYS_REFCURSOR has its own result tab. Next page reads that cursor without repeating the call.
 - **Credentials.** Password storage defaults to the current connection. You can retain a password until exit or store it in macOS Keychain or Windows Credential Manager. Moving the same driver JAR preserves the saved login. Changing the connection target or replacing the driver binary requires credentials for the new configuration.
 - **SQL files and recovery.** Save a worksheet with **⌘ S** or **Ctrl S**. The recovery option in Settings retains local plaintext SQL drafts after an interruption. It starts disabled. Turning it off removes saved drafts from the application's recovery list. A restored worksheet opens disconnected.
 - **Appearance and shortcuts.** Select System, Light or Dark in Settings. Find Action opens with **⌘ ⇧ A** or **Ctrl Shift A**. The same action registry supplies customizable shortcuts and menu bindings.

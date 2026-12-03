@@ -2,14 +2,14 @@
 
 2026-12-03 알파 검수 기록. 1단계 원문 요구사항을 순서대로 확인하고, 2단계 제품 동작 및 3단계 참고 UX와 대조했다. 시험 근거와 남은 검증을 함께 기록한다.
 
-## 다음 개발판 검수 대기
+## alpha.7 워크시트 검수
 
-| 목표 | 현재 판정 | 구현 뒤 첨부할 증거 |
+| 목표 | 개발판에서 확인한 동작 | 시험 근거와 남은 범위 |
 |---|---|---|
-| IDE-TX | NOT_RUN | 초기 모드 확인, 첫 쓰기의 독립 세션 가시성, 연결 단절 후 재전송 0회 |
-| IDE-MC | NOT_RUN | 양 OS 실제 IME·Undo·Redo·포커스, 부하 중 원문과 성능 기록 |
-| IDE-CELL | NOT_RUN | 독립 세션의 Apply·Commit·Rollback 관찰, 복합키·동시 수정·원자성 |
-| IDE-REF | NOT_RUN | Oracle 19c와 26ai 각각에서 OUT·함수·페이지 이동·자원 정리 |
+| IDE-TX | 새 세션의 첫 DML은 Manual로 시작한다. 독립 세션에서 Commit 전후의 가시성과 Rollback을 확인했다. | SQLite와 PostgreSQL 10.23·18.7·19.0 및 JDBC 실패 주입. [런타임 검증 기록](https://github.com/goeo1066/jdbc-for-rust/blob/develop/docs/WORKSHEET-VALIDATION.md) |
+| IDE-MC | 워크시트에서 입력·삭제·Undo/Redo·한글 조합 콜백·다중 선택 실행 차단을 확인했다. 강제 종료 뒤 완료된 체크포인트와 복원 원문이 일치했다. | macOS 네이티브 1만 줄 입력 측정과 백그라운드 조회 부하 시험. 실물 OS 한글 후보 창과 키 입력부터 화면 표시까지의 시간은 별도 검수 대상이다. [프로토콜·성능·복구 기록](MULTICARET-VALIDATION.md) |
+| IDE-CELL | 탐색기에서 실제 테이블을 열고 F2로 입력했다. Apply 후 다른 연결의 값이 유지되고 Commit 후 변경됐다. 충돌·제약 위반 시 미전송 초안과 앞선 SQL이 보존됐다. | SQLite와 PostgreSQL 10.23·19의 앱 워커 및 macOS 네이티브 입력. [셀 편집 실측](evidence/table-cell-local.json) |
+| IDE-REF | Oracle의 OUT 커서와 함수 반환을 읽고, 커서별 페이지 이동과 닫기 중 호출이 한 번만 실행됐음을 확인했다. 앱의 확인 창과 그리드 조작은 네이티브 시험 드라이버로도 검증했다. | 실제 [Oracle 19c](https://github.com/goeo1066/jdbc-for-rust/actions/runs/47083564668) · [Oracle 26ai](https://github.com/goeo1066/jdbc-for-rust/actions/runs/47083564443). 두 실서버는 Linux, 워크시트 UI는 별도 시험 경로다. |
 
 이번 기획 검토에서는 [1단계 목표](01-goals-and-tests.md), [2단계 동작 및 시험](WORKSHEET-EDITING-PLAN.ko.md), [3단계 비교 및 범위 조정](03-reference-review.md)을 대조했다. 아래는 기존 알파의 검수 결과다.
 
