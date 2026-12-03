@@ -179,11 +179,8 @@ impl ConnectionForm {
             self.url
                 .update(cx, |field, cx| field.set_value(url, window, cx));
         } else {
-            let profile = Profile {
-                jdbc_url: self.url.read(cx).value().to_string(),
-                ..self.base.clone()
-            };
-            let endpoint = db_core::NetworkEndpoint::from_profile(&profile).ok_or_else(|| CoreError::Validation("This URL contains advanced options or syntax. Keep advanced mode to preserve it.".into()))?;
+            let url = self.url.read(cx).value();
+            let endpoint = db_core::NetworkEndpoint::from_jdbc_url(&url).ok_or_else(|| CoreError::Validation("This URL contains advanced options or syntax. Keep advanced mode to preserve it.".into()))?;
             self.host
                 .update(cx, |field, cx| field.set_value(endpoint.host, window, cx));
             self.port.update(cx, |field, cx| {
@@ -277,11 +274,7 @@ impl ConnectionForm {
 /// Preserve a user's URL spelling when only unrelated fields (such as JAR paths)
 /// changed. Rebuilding it can add an implicit port or rewrite percent escapes.
 fn basic_jdbc_url(original: &str, endpoint: &db_core::NetworkEndpoint) -> CoreResult<String> {
-    let profile = Profile {
-        jdbc_url: original.to_owned(),
-        ..Profile::default()
-    };
-    if db_core::NetworkEndpoint::from_profile(&profile).as_ref() == Some(endpoint) {
+    if db_core::NetworkEndpoint::from_jdbc_url(original).as_ref() == Some(endpoint) {
         Ok(original.to_owned())
     } else {
         endpoint.to_jdbc_url()

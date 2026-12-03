@@ -2960,6 +2960,14 @@ impl Workbench {
         let timeout = form.connect_timeout.clone();
         let query_timeout = form.query_timeout.clone();
         let policy = form.secret_policy;
+        let password_label = if policy != SecretPolicy::Never
+            && policy == form.base.secret_policy
+            && self.profiles.iter().any(|p| p.id == form.base.id)
+        {
+            "Password (leave blank to reuse)"
+        } else {
+            "Password"
+        };
         let dialect = jdbc::SqlDialect::from_jdbc_url(form.url.read(cx).value().as_ref());
         let postgres = dialect == jdbc::SqlDialect::PostgreSql;
         let oracle = dialect == jdbc::SqlDialect::Oracle;
@@ -2987,7 +2995,7 @@ impl Workbench {
                 })
                 .when(advanced || sqlite || (!postgres && !oracle), |el| el.child(Self::field("JDBC URL · credentials must use their own fields", url, cx)))
                 .when(sqlite, |el| el.child(Button::new("choose-sqlite").label("Choose SQLite file…").on_click(cx.listener(|this, _, window, cx| this.browse_sqlite(window, cx)))))
-                .child(div().flex().gap_4().child(Self::field("User", user, cx)).child(Self::field("Password", password, cx)))
+                .child(div().flex().gap_4().child(Self::field("User", user, cx)).child(Self::field(password_label, password, cx)))
                 .child(div().v_flex().gap_2().child(div().text_xs().font_medium().text_color(cx.theme().muted_foreground).child("Remember password"))
                     .child(div().flex().gap_2().children([(SecretPolicy::Never, "Never"), (SecretPolicy::UntilExit, "Until app exit"), (SecretPolicy::OsStore, "OS secure store")].into_iter().enumerate().map(|(index, (value, label))| Button::new(("secret-policy", index)).small().label(label).selected(policy == value).on_click(cx.listener(move |this, _, _, cx| { if let Some(form) = &mut this.form { form.secret_policy = value; } cx.notify(); }))))))
                 .child(div().border_t_1().border_color(cx.theme().border).pt_5().v_flex().gap_2()
@@ -3517,26 +3525,21 @@ impl Drop for Workbench {
     }
 }
 
-#[cfg(test)]
-mod reconnect_profile_tests {
-    use super::{Profile, latest_registered_profile};
-
-    #[test]
-    fn reconnect_uses_saved_driver_paths_without_reassigning_another_profile() {
-        let original = Profile::default();
-        let mut saved = original.clone();
-        saved.driver_jars = vec![db_core::DriverJar {
-            path: "/fixture/new-driver.jar".into(),
-            sha256: "fixture".into(),
-            credential_path: None,
-        }];
-        let unrelated = Profile::default();
-        let current = latest_registered_profile(&original, &[unrelated.clone(), saved.clone()]);
-        assert_eq!(current.id, original.id);
-        assert_eq!(current.driver_jars, saved.driver_jars);
-        assert_eq!(
-            latest_registered_profile(&original, &[unrelated]).driver_jars,
-            original.driver_jars
-        );
-    }
+#[test]
+fn reconnect_uses_saved_driver_paths_without_reassigning_another_profile() {
+    let original = Profile::default();
+    let mut saved = original.clone();
+    saved.driver_jars = vec![db_core::DriverJar {
+        path: "/fixture/new-driver.jar".into(),
+        sha256: "fixture".into(),
+        credential_path: None,
+    }];
+    let unrelated = Profile::default();
+    let current = latest_registered_profile(&original, &[unrelated.clone(), saved.clone()]);
+    assert_eq!(current.id, original.id);
+    assert_eq!(current.driver_jars, saved.driver_jars);
+    assert_eq!(
+        latest_registered_profile(&original, &[unrelated]).driver_jars,
+        original.driver_jars
+    );
 }
