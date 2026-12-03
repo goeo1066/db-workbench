@@ -5,6 +5,7 @@ use gpui_kit::{
 };
 
 pub struct ConnectionForm {
+    pub driver_choice_revision: u64,
     pub base: Profile,
     pub name: Entity<InputState>,
     pub url: Entity<InputState>,
@@ -55,6 +56,7 @@ impl ConnectionForm {
         };
         let endpoint = db_core::NetworkEndpoint::from_profile(&profile);
         Self {
+            driver_choice_revision: 0,
             host: input(
                 endpoint
                     .as_ref()
@@ -215,6 +217,7 @@ impl ConnectionForm {
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.driver_choice_revision = self.driver_choice_revision.wrapping_add(1);
         self.base.driver_id = driver.map(|driver| driver.id.clone());
         // Preserve the observed revision on explicit detach so the store can
         // distinguish it from an old application silently dropping the link.
@@ -234,6 +237,19 @@ impl ConnectionForm {
             self.jars
                 .update(cx, |field, cx| field.set_value(paths, window, cx));
         }
+    }
+
+    pub fn driver_selection_snapshot(&self, cx: &App) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(self.driver_choice_revision.to_le_bytes());
+        for field in [&self.url, &self.class] {
+            let value = field.read(cx).value();
+            hash.update(value.len().to_le_bytes());
+            hash.update(value.as_bytes());
+        }
+        hash.update(self.jars.read(cx).value().as_bytes());
+        hash.finalize().into()
     }
 
     /// An in-memory revision stamp; password bytes are hashed, never retained here.
