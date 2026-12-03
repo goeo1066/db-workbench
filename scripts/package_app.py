@@ -100,7 +100,9 @@ def package(binary, runtime_bundle, output, version=None):
                 if entry.is_symlink():
                     continue
                 entry.chmod(0o755 if entry.is_dir() or entry.stat().st_mode & 0o111 else 0o644)
-            subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(app)], check=True)
+            # codesign creates CodeResources after staging normalization. Keep only
+            # that child on a public-resource umask; the parent retains its private umask.
+            subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(app)], check=True, umask=0o022)
             subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
             signing = 'ad hoc bundle signature; no Developer ID or notarization'
         # App additions are accounted for separately from the immutable runtime manifest.
