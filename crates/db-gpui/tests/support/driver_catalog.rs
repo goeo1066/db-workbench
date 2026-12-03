@@ -220,6 +220,17 @@ async fn catalog_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> Resu
             true,
         )
         .await?;
+        let sqlite_alternate = catalog_register_driver(
+            h,
+            cx,
+            "Fixture SQLite alternate",
+            "sqlite",
+            "org.sqlite.JDBC",
+            &PathBuf::from(fixture_var("DB_WORKBENCH_CATALOG_SQLITE_JAR")?),
+            false,
+        )
+        .await?;
+        catalog_sqlite_picker(h, cx, &sqlite, &sqlite_alternate).await?;
         catalog_create_profile(h, cx, "A", &main, false).await?;
         catalog_create_profile(h, cx, "B", &main, false).await?;
         catalog_create_profile(h, cx, "alternate", &alternate, true).await?;
@@ -493,4 +504,69 @@ async fn remove_catalog_original(path: &std::path::Path, cx: &mut AsyncApp) -> R
             }
         }
     }
+}
+
+async fn catalog_sqlite_picker(
+    h: &NativeHarness,
+    cx: &mut AsyncApp,
+    default: &core::DriverDefinition,
+    alternate: &core::DriverDefinition,
+) -> Result<(), String> {
+    h.action(cx, NewConnection).await?;
+    h.wait(cx, "picker initial PostgreSQL default", |v, _| {
+        !v.driver_loading
+    })
+    .await?;
+    require(
+        h.update(cx, |v, _, _| {
+            v.form.as_ref().unwrap().base.dbms() == "postgresql"
+        })?,
+        "Picker fixture did not start with PostgreSQL",
+    )?;
+    let first = stability_directory()?.join("picker first.sqlite");
+    let second = stability_directory()?.join("picker 두번째.sqlite");
+    std::fs::write(&first, []).map_err(|e| e.to_string())?;
+    std::fs::write(&second, []).map_err(|e| e.to_string())?;
+    h.update(cx, |v, window, cx| {
+        v.form.as_ref().unwrap().password.update(cx, |i, cx| {
+            i.set_value("unsaved synthetic picker secret", window, cx)
+        });
+        v.apply_sqlite_path(first.to_str().unwrap(), window, cx);
+    })?;
+    h.wait(cx, "picker SQLite default loaded", |v, _| !v.driver_loading)
+        .await?;
+    require(
+        h.update(cx, |v, _, _| {
+            v.form.as_ref().unwrap().base.driver_id.as_ref() == Some(&default.id)
+        })?,
+        "Choosing SQLite file from PostgreSQL did not select SQLite default",
+    )?;
+    retained_form_secret(h, cx, "unsaved synthetic picker secret")?;
+    h.update(cx, |v, window, cx| {
+        v.select_driver(Some(alternate.id.clone()), window, cx);
+        v.apply_sqlite_path(second.to_str().unwrap(), window, cx);
+    })?;
+    h.wait(cx, "picker SQLite alternate retained", |v, _| {
+        !v.driver_loading
+    })
+    .await?;
+    require(
+        h.update(cx, |v, _, cx| {
+            let f = v.form.as_ref().unwrap();
+            f.base.driver_id.as_ref() == Some(&alternate.id)
+                && f.class.read(cx).value().as_ref() == alternate.driver_class
+                && f.url.read(cx).value().contains("picker 두번째.sqlite")
+        })?,
+        "Choosing another SQLite file replaced the selected driver version or path",
+    )?;
+    retained_form_secret(h, cx, "unsaved synthetic picker secret")?;
+    h.update(cx, |v, window, cx| {
+        v.form = None;
+        v.focus_query(window, cx);
+        cx.notify();
+    })?;
+    println!(
+        "PASS catalog SQLite picker: PostgreSQL-to-SQLite default, explicit SQLite alternate preserved, masked form password retained"
+    );
+    Ok(())
 }
