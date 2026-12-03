@@ -621,14 +621,48 @@ impl Workbench {
             prompt: Some("Choose SQLite database".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = selected.await else { return; };
-            let Some(path) = paths.first() else { return; };
-            let Some(path) = path.to_str() else { return; };
-            // A raw SQLite JDBC filename cannot safely represent URL-option separators.
-            if path.contains(['?', '#']) { let _ = this.update(cx, |this, cx| this.message("This filename contains URI delimiters. Use an explicitly encoded SQLite JDBC URI in advanced mode.", true, cx)); return; }
-            let url = format!("jdbc:sqlite:{path}");
-            let _ = this.update_in(cx, |this, window, cx| { if let Some(form) = &mut this.form { form.apply_example(&url, "org.sqlite.JDBC", window, cx); } cx.notify(); });
-        }).detach();
+            let Ok(Ok(Some(paths))) = selected.await else {
+                return;
+            };
+            let Some(path) = paths.first() else {
+                return;
+            };
+            let Some(path) = path.to_str() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.apply_sqlite_path(path, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn apply_sqlite_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if path.contains(['?', '#']) {
+            self.message("This filename contains URI delimiters. Use an explicitly encoded SQLite JDBC URI in advanced mode.", true, cx);
+            return;
+        }
+        let Some(form) = &mut self.form else {
+            return;
+        };
+        let same_dbms = jdbc::SqlDialect::from_jdbc_url(form.url.read(cx).value().as_ref())
+            == jdbc::SqlDialect::SQLite;
+        let url = format!("jdbc:sqlite:{path}");
+        if same_dbms {
+            // A file change does not select a different installed driver version.
+            form.url
+                .update(cx, |field, cx| field.set_value(url, window, cx));
+        } else {
+            form.apply_example(&url, "org.sqlite.JDBC", window, cx);
+            self.apply_default_driver(window, cx);
+            let target = self.form.as_ref().map(|form| DriverFormRefresh {
+                profile_id: form.base.id.clone(),
+                selection_stamp: form.driver_selection_snapshot(cx),
+                choose_default: true,
+            });
+            self.refresh_driver_catalog(target, window, cx);
+        }
+        cx.notify();
     }
 
     fn browse_jars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1022,12 +1056,17 @@ impl Workbench {
         .detach();
     }
 
+    fn can_test_connection(&self) -> bool {
+        self.form.is_some()
+            && !self.test_preparing
+            && self.test_worker.is_none()
+            && !self.storage_busy
+            && !self.driver_loading
+            && !self.driver_saving
+    }
+
     fn test_connection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.test_preparing
-            || self.test_worker.is_some()
-            || self.storage_busy
-            || self.driver_loading
-        {
+        if !self.can_test_connection() {
             return;
         }
         let Some(form) = &self.form else {
@@ -3084,7 +3123,7 @@ impl Workbench {
                 .child(div().flex().gap_4().child(Self::field("Connection timeout (seconds)", timeout, cx)).child(Self::field("Query timeout (seconds; 0 disables JDBC timer)", query_timeout, cx)))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Only general settings are saved in SQLite. Passwords use the selected policy; they are never stored in the profile."))
                 .child(div().flex().justify_end().gap_2()
-                    .child(Button::new("test-connection").label("Test connection").disabled(self.storage_busy || self.driver_loading || self.test_preparing || self.test_worker.is_some()).on_click(cx.listener(|this, _, window, cx| this.test_connection(window, cx))))
+                    .child(Button::new("test-connection").label("Test connection").disabled(!self.can_test_connection()).on_click(cx.listener(|this, _, window, cx| this.test_connection(window, cx))))
                     .child(Button::new("save-connection").primary().label("Save connection").disabled(self.storage_busy || self.driver_loading).on_click(cx.listener(|this, _, window, cx| this.save_connection(window, cx))))))
             .into_any_element()
     }
