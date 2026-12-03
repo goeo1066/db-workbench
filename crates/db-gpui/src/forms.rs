@@ -13,6 +13,7 @@ pub struct ConnectionForm {
     pub database: Entity<InputState>,
     pub advanced: bool,
     pub oracle_tcps: bool,
+    pub oracle_sid: bool,
     pub user: Entity<InputState>,
     pub password: Entity<InputState>,
     pub jars: Entity<TextareaState>,
@@ -75,6 +76,7 @@ impl ConnectionForm {
             ),
             advanced: endpoint.is_none(),
             oracle_tcps: endpoint.as_ref().is_some_and(|e| e.oracle_tcps),
+            oracle_sid: endpoint.as_ref().is_some_and(|e| e.oracle_sid),
             name: input(profile.name.clone(), window, cx),
             url: input(profile.jdbc_url.clone(), window, cx),
             user: input(profile.username.clone(), window, cx),
@@ -143,8 +145,27 @@ impl ConnectionForm {
                 .map_err(|_| CoreError::Validation("Port must be from 1 to 65535".into()))?,
             database: self.database.read(cx).value().to_string(),
             oracle_tcps: self.oracle_tcps,
+            oracle_sid: self.oracle_sid,
         }
         .to_jdbc_url()
+    }
+    pub fn use_oracle_sid(&mut self, sid: bool) -> CoreResult<()> {
+        if sid && self.oracle_tcps {
+            return Err(CoreError::Validation(
+                "Switch to TCP to use a SID.".into(),
+            ));
+        }
+        self.oracle_sid = sid;
+        Ok(())
+    }
+    pub fn use_oracle_tcps(&mut self, tcps: bool) -> CoreResult<()> {
+        if tcps && self.oracle_sid {
+            return Err(CoreError::Validation(
+                "Select Service name to use TCPS.".into(),
+            ));
+        }
+        self.oracle_tcps = tcps;
+        Ok(())
     }
     pub fn use_advanced(
         &mut self,
@@ -174,6 +195,7 @@ impl ConnectionForm {
                 field.set_value(endpoint.database, window, cx)
             });
             self.oracle_tcps = endpoint.oracle_tcps;
+            self.oracle_sid = endpoint.oracle_sid;
         }
         self.advanced = advanced;
         Ok(())

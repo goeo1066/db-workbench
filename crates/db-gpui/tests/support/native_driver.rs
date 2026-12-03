@@ -308,10 +308,88 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             )?;
             form.oracle_pem
                 .update(cx, |input, cx| input.set_value("", window, cx));
+            let tcps_url = form.jdbc_url(cx).map_err(|e| e.to_string())?;
+            require(
+                !form.oracle_sid
+                    && form.use_oracle_sid(true).is_err()
+                    && form.oracle_tcps
+                    && !form.oracle_sid
+                    && form.jdbc_url(cx).map_err(|e| e.to_string())? == tcps_url,
+                "SID selection silently downgraded or changed a TCPS connection",
+            )?;
+            form.use_advanced(true, window, cx)
+                .map_err(|e| e.to_string())?;
+            form.use_advanced(false, window, cx)
+                .map_err(|e| e.to_string())?;
+            require(
+                form.oracle_tcps
+                    && !form.oracle_sid
+                    && form.jdbc_url(cx).map_err(|e| e.to_string())? == tcps_url,
+                "TCPS service round-trip changed transport or identifier mode",
+            )?;
+            form.apply_example(
+                "jdbc:oracle:thin:@//host:1521/service",
+                "oracle.jdbc.OracleDriver",
+                window,
+                cx,
+            );
+            require(
+                !form.oracle_sid && !form.oracle_tcps,
+                "Oracle preset must default to Service name",
+            )?;
+            form.use_oracle_sid(true).map_err(|e| e.to_string())?;
+            form.database
+                .update(cx, |input, cx| input.set_value("ORCL", window, cx));
+            let sid_url = "jdbc:oracle:thin:@host:1521:ORCL";
+            require(
+                form.jdbc_url(cx).map_err(|e| e.to_string())? == sid_url,
+                "Oracle SID did not use TCP shorthand",
+            )?;
+            require(
+                form.use_oracle_tcps(true).is_err()
+                    && form.oracle_sid
+                    && !form.oracle_tcps
+                    && form.jdbc_url(cx).map_err(|e| e.to_string())? == sid_url,
+                "Enabling TCPS in SID mode changed the endpoint",
+            )?;
+            form.use_advanced(true, window, cx)
+                .map_err(|e| e.to_string())?;
+            require(
+                form.url.read(cx).value().as_ref() == sid_url,
+                "SID advanced URL changed",
+            )?;
+            form.use_advanced(false, window, cx)
+                .map_err(|e| e.to_string())?;
+            require(
+                form.oracle_sid
+                    && !form.oracle_tcps
+                    && !form.advanced
+                    && form.database.read(cx).value().as_ref() == "ORCL",
+                "SID advanced-to-basic round-trip lost mode or identifier",
+            )?;
+            let reopened = ConnectionForm::new(
+                form.draft(cx).map_err(|e| e.to_string())?.profile,
+                window,
+                cx,
+            );
+            require(
+                reopened.oracle_sid
+                    && !reopened.oracle_tcps
+                    && !reopened.advanced
+                    && reopened.jdbc_url(cx).map_err(|e| e.to_string())? == sid_url,
+                "Reopening a saved SID profile changed the endpoint",
+            )?;
+            form.use_oracle_sid(false).map_err(|e| e.to_string())?;
+            form.use_oracle_tcps(true).map_err(|e| e.to_string())?;
+            require(
+                form.jdbc_url(cx).map_err(|e| e.to_string())?
+                    == "jdbc:oracle:thin:@tcps://host:1521/ORCL",
+                "Explicit Service name then TCPS selection did not preserve host/port/identifier",
+            )?;
             Ok(())
         })??;
         println!(
-            "PASS basic/advanced endpoint round-trip, advanced-option preservation and Oracle PEM form"
+            "PASS basic/advanced endpoint round-trip, advanced-option preservation, Oracle PEM and SID/TLS form guards"
         );
         h.update(cx, |view, window, cx| {
             view.form.as_mut().unwrap().apply_example(
