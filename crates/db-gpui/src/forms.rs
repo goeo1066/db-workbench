@@ -211,14 +211,33 @@ impl ConnectionForm {
     pub fn snapshot(&self, cx: &App) -> [u8; 32] {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
-        for field in [&self.name, &self.url, &self.host, &self.port, &self.database,
-            &self.user, &self.password, &self.class, &self.tls, &self.root_cert,
-            &self.oracle_pem, &self.connect_timeout, &self.query_timeout] {
+        for field in [
+            &self.name,
+            &self.url,
+            &self.host,
+            &self.port,
+            &self.database,
+            &self.user,
+            &self.password,
+            &self.class,
+            &self.tls,
+            &self.root_cert,
+            &self.oracle_pem,
+            &self.connect_timeout,
+            &self.query_timeout,
+        ] {
             let value = field.read(cx).value();
-            hash.update(value.len().to_le_bytes()); hash.update(value.as_bytes());
+            hash.update(value.len().to_le_bytes());
+            hash.update(value.as_bytes());
         }
         hash.update(self.jars.read(cx).value().as_bytes());
-        hash.update(format!("{}:{:?}:{}:{}:{}", self.base.id, self.secret_policy, self.advanced, self.oracle_tcps, self.oracle_sid).as_bytes());
+        hash.update(
+            format!(
+                "{}:{:?}:{}:{}:{}",
+                self.base.id, self.secret_policy, self.advanced, self.oracle_tcps, self.oracle_sid
+            )
+            .as_bytes(),
+        );
         hash.finalize().into()
     }
     pub fn draft(&self, cx: &App) -> CoreResult<ProfileDraft> {

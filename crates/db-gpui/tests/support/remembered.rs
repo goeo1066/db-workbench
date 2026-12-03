@@ -231,10 +231,22 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
         )?;
         enter_open_password(h, cx, correct.expose()).await?;
         ready_fixture(h, cx).await?;
-        h.wait(cx, "successful credential persistence", |view, _| {
-            !view.storage_busy
-        })
-        .await?;
+        let deadline = Instant::now() + Duration::from_secs(25);
+        loop {
+            if core::SecretStore::get(&NativeSecrets, &profile.credential_key())
+                .map_err(|e| e.to_string())?
+                .is_some_and(|value| value.expose() == correct.expose())
+            {
+                break;
+            }
+            require(
+                Instant::now() < deadline,
+                "Successful retry credential persistence timed out",
+            )?;
+            cx.background_executor()
+                .timer(Duration::from_millis(25))
+                .await;
+        }
         let saved = core::SecretStore::get(&NativeSecrets, &profile.credential_key())
             .map_err(|e| e.to_string())?
             .ok_or("Successful login credential absent")?;
@@ -257,6 +269,10 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
         ready_fixture(h, cx).await?;
         h.wait(cx, "injected OS write failure", |_, _| {
             writes.load(std::sync::atomic::Ordering::SeqCst) > 0
+        })
+        .await?;
+        h.wait(cx, "visible OS save failure warning", |view, _| {
+            view.status.contains("password was not saved")
         })
         .await?;
         let profile = remembered_profile()?;

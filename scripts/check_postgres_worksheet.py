@@ -35,7 +35,7 @@ def run(runtime: Path, executable: Path | None, report: Path | None):
         output = process.stdout.replace(env["JDBC_TEST_PASSWORD"], "[redacted]")
         print(output, flush=True)
         passed = process.returncode == 0 and SUCCESS in output and (Path(isolated) / "postgres.done").is_file()
-        evidence = {"status": "pass" if passed else "fail", "platform": platform.platform(),
+        evidence = {"status": "pending" if passed else "fail", "postgres_worksheet": "pass" if passed else "fail", "remembered_login": {"status": "not_run"}, "platform": platform.platform(),
                     "arch": platform.machine(), "seconds": round(time.monotonic() - started, 2),
                     "source": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                     "checked": ["verify-full", "incorrect-then-valid-keyboard-login", "typed-values",
@@ -71,6 +71,7 @@ def run(runtime: Path, executable: Path | None, report: Path | None):
             if cleanup.returncode:
                 raise RuntimeError("Synthetic OS credential cleanup failed")
         if report:
+            evidence["status"] = "pass"
             evidence["remembered_login"] = {"status": "pass", "phases": phases,
                 "native_store_fresh_process": "pass", "scope": "same fixture binary identity, synthetic OS entry, loopback PostgreSQL; injected store-write failure"}
             report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")

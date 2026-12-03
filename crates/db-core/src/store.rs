@@ -365,14 +365,18 @@ impl Store {
         cache: &CredentialCache,
         secrets: &dyn SecretStore,
     ) -> CoreResult<Option<Credentials>> {
-        if profile.secret_policy == SecretPolicy::Never { return Ok(None); }
+        if profile.secret_policy == SecretPolicy::Never {
+            return Ok(None);
+        }
         let tx = rusqlite::Transaction::new_unchecked(
             &self.connection,
             rusqlite::TransactionBehavior::Immediate,
         )
         .map_err(storage)?;
         if !registered_identity(&tx, profile)?
-            || (profile.secret_policy == SecretPolicy::OsStore && queued(&tx, &profile.credential_key())?) {
+            || (profile.secret_policy == SecretPolicy::OsStore
+                && queued(&tx, &profile.credential_key())?)
+        {
             return Ok(None);
         }
         cache.retrieve(profile, secrets)
