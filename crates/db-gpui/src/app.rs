@@ -146,6 +146,7 @@ pub struct Workbench {
     show_drivers: bool,
     driver_form: Option<DriverForm>,
     driver_loading: bool,
+    driver_form_refresh: Option<DriverFormRefresh>,
     driver_saving: bool,
     app_icon: Arc<RenderImage>,
     focus: FocusHandle,
@@ -199,6 +200,7 @@ impl Workbench {
             show_drivers: false,
             driver_form: None,
             driver_loading: false,
+            driver_form_refresh: None,
             driver_saving: false,
             app_icon: application_icon(cx),
             focus,
@@ -483,6 +485,12 @@ impl Workbench {
         if !editing {
             self.apply_default_driver(window, cx);
         }
+        let target = self.form.as_ref().map(|form| DriverFormRefresh {
+            profile_id: form.base.id.clone(),
+            selection_stamp: form.driver_selection_snapshot(cx),
+            choose_default: !editing,
+        });
+        self.refresh_driver_catalog(target, window, cx);
         if let Some(form) = &self.form {
             cx.subscribe(&form.url, |_, _, _: &InputEvent, cx| cx.notify())
                 .detach();
@@ -500,6 +508,7 @@ impl Workbench {
 
     fn save_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.storage_busy
+            || self.driver_loading
             || self.driver_saving
             || self.test_preparing
             || self.test_worker.is_some()
@@ -1014,7 +1023,11 @@ impl Workbench {
     }
 
     fn test_connection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.test_preparing || self.test_worker.is_some() || self.storage_busy {
+        if self.test_preparing
+            || self.test_worker.is_some()
+            || self.storage_busy
+            || self.driver_loading
+        {
             return;
         }
         let Some(form) = &self.form else {
@@ -3071,8 +3084,8 @@ impl Workbench {
                 .child(div().flex().gap_4().child(Self::field("Connection timeout (seconds)", timeout, cx)).child(Self::field("Query timeout (seconds; 0 disables JDBC timer)", query_timeout, cx)))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Only general settings are saved in SQLite. Passwords use the selected policy; they are never stored in the profile."))
                 .child(div().flex().justify_end().gap_2()
-                    .child(Button::new("test-connection").label("Test connection").disabled(self.storage_busy || self.test_preparing || self.test_worker.is_some()).on_click(cx.listener(|this, _, window, cx| this.test_connection(window, cx))))
-                    .child(Button::new("save-connection").primary().label("Save connection").disabled(self.storage_busy).on_click(cx.listener(|this, _, window, cx| this.save_connection(window, cx))))))
+                    .child(Button::new("test-connection").label("Test connection").disabled(self.storage_busy || self.driver_loading || self.test_preparing || self.test_worker.is_some()).on_click(cx.listener(|this, _, window, cx| this.test_connection(window, cx))))
+                    .child(Button::new("save-connection").primary().label("Save connection").disabled(self.storage_busy || self.driver_loading).on_click(cx.listener(|this, _, window, cx| this.save_connection(window, cx))))))
             .into_any_element()
     }
 
