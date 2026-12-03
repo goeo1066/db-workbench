@@ -134,7 +134,7 @@ impl ConnectionForm {
         {
             return Ok(url);
         }
-        db_core::NetworkEndpoint {
+        let endpoint = db_core::NetworkEndpoint {
             dialect,
             host: self.host.read(cx).value().to_string(),
             port: self
@@ -146,8 +146,8 @@ impl ConnectionForm {
             database: self.database.read(cx).value().to_string(),
             oracle_tcps: self.oracle_tcps,
             oracle_sid: self.oracle_sid,
-        }
-        .to_jdbc_url()
+        };
+        basic_jdbc_url(&url, &endpoint)
     }
     pub fn use_oracle_sid(&mut self, sid: bool) -> CoreResult<()> {
         if sid && self.oracle_tcps {
@@ -179,11 +179,8 @@ impl ConnectionForm {
             self.url
                 .update(cx, |field, cx| field.set_value(url, window, cx));
         } else {
-            let profile = Profile {
-                jdbc_url: self.url.read(cx).value().to_string(),
-                ..self.base.clone()
-            };
-            let endpoint = db_core::NetworkEndpoint::from_profile(&profile).ok_or_else(|| CoreError::Validation("This URL contains advanced options or syntax. Keep advanced mode to preserve it.".into()))?;
+            let url = self.url.read(cx).value();
+            let endpoint = db_core::NetworkEndpoint::from_jdbc_url(&url).ok_or_else(|| CoreError::Validation("This URL contains advanced options or syntax. Keep advanced mode to preserve it.".into()))?;
             self.host
                 .update(cx, |field, cx| field.set_value(endpoint.host, window, cx));
             self.port.update(cx, |field, cx| {
@@ -254,27 +251,12 @@ impl ConnectionForm {
         profile.query_timeout_secs = self.query_timeout.read(cx).value().parse().map_err(|_| {
             CoreError::Validation("Query timeout must be a whole number of seconds".into())
         })?;
-        if profile.dialect() == db_core::jdbc::SqlDialect::PostgreSql {
-            profile.public_properties.insert(
-                "sslmode".into(),
-                self.tls.read(cx).value().trim().to_owned(),
-            );
-            let certificate = self.root_cert.read(cx).value();
-            if certificate.trim().is_empty() {
-                profile.public_properties.remove("sslrootcert");
-            } else {
-                profile
-                    .public_properties
-                    .insert("sslrootcert".into(), certificate.trim().to_owned());
-            }
-        } else {
-            profile.public_properties.remove("sslmode");
-            profile.public_properties.remove("sslrootcert");
-        }
-        let pem = self.oracle_pem.read(cx).value();
-        profile.set_oracle_pem(
-            (profile.dialect() == db_core::jdbc::SqlDialect::Oracle && !pem.trim().is_empty())
-                .then(|| std::path::Path::new(pem.trim())),
+        update_tls_properties(
+            &mut profile,
+            &self.base,
+            self.tls.read(cx).value().trim(),
+            self.root_cert.read(cx).value().trim(),
+            self.oracle_pem.read(cx).value().trim(),
         )?;
         let jar_paths = self
             .jars
@@ -287,6 +269,57 @@ impl ConnectionForm {
             .collect();
         Ok(ProfileDraft { profile, jar_paths })
     }
+}
+
+/// Preserve a user's URL spelling when only unrelated fields (such as JAR paths)
+/// changed. Rebuilding it can add an implicit port or rewrite percent escapes.
+fn basic_jdbc_url(original: &str, endpoint: &db_core::NetworkEndpoint) -> CoreResult<String> {
+    if db_core::NetworkEndpoint::from_jdbc_url(original).as_ref() == Some(endpoint) {
+        Ok(original.to_owned())
+    } else {
+        endpoint.to_jdbc_url()
+    }
+}
+
+fn update_tls_properties(
+    profile: &mut Profile,
+    original: &Profile,
+    tls: &str,
+    root_cert: &str,
+    oracle_pem: &str,
+) -> CoreResult<()> {
+    if profile.dialect() == db_core::jdbc::SqlDialect::PostgreSql {
+        // An unchanged displayed default is not an explicit new JDBC property.
+        if tls != original.ssl_mode() {
+            profile
+                .public_properties
+                .insert("sslmode".into(), tls.into());
+        }
+        let old_cert = original
+            .public_properties
+            .get("sslrootcert")
+            .map(String::as_str)
+            .unwrap_or("");
+        if root_cert != old_cert {
+            if root_cert.is_empty() {
+                profile.public_properties.remove("sslrootcert");
+            } else {
+                profile
+                    .public_properties
+                    .insert("sslrootcert".into(), root_cert.into());
+            }
+        }
+    } else {
+        profile.public_properties.remove("sslmode");
+        profile.public_properties.remove("sslrootcert");
+    }
+    let pem = (profile.dialect() == db_core::jdbc::SqlDialect::Oracle && !oracle_pem.is_empty())
+        .then(|| std::path::Path::new(oracle_pem));
+    // Keep equivalent existing file-URI spelling byte-for-byte as well.
+    if pem != original.oracle_pem().as_deref() {
+        profile.set_oracle_pem(pem)?;
+    }
+    Ok(())
 }
 
 pub struct SettingsForm {
@@ -373,5 +406,95 @@ impl SettingsForm {
             .map_err(|_| invalid())?;
         prefs.validate()?;
         Ok(prefs)
+    }
+}
+
+#[cfg(test)]
+mod connection_round_trip_tests {
+    use super::{Profile, basic_jdbc_url, update_tls_properties};
+
+    #[test]
+    fn unchanged_basic_fields_preserve_url_bytes() {
+        for url in [
+            "jdbc:postgresql://localhost/example",
+            "jdbc:postgresql://localhost:5432/my%5fdb",
+            "jdbc:postgresql://[::1]/%ED%95%9C%EA%B8%80",
+            "jdbc:oracle:thin:@tcp://localhost/service.example",
+            "jdbc:oracle:thin:@tcps://localhost/service.example",
+            "jdbc:oracle:thin:@localhost:1521:ORCL",
+        ] {
+            let profile = Profile {
+                jdbc_url: url.into(),
+                ..Profile::default()
+            };
+            let endpoint = db_core::NetworkEndpoint::from_profile(&profile).unwrap();
+            assert_eq!(basic_jdbc_url(url, &endpoint).unwrap(), url);
+            let mut edited = endpoint;
+            edited.database = "different".into();
+            assert_ne!(basic_jdbc_url(url, &edited).unwrap(), url);
+        }
+    }
+
+    #[test]
+    fn unchanged_tls_fields_preserve_properties_and_default_absence() {
+        for url in [
+            "jdbc:postgresql://localhost/example",
+            "jdbc:postgresql://localhost/example?sslmode=require",
+            "jdbc:oracle:thin:@localhost:1521:ORCL",
+            "jdbc:oracle:thin:@tcps://localhost/service.example",
+        ] {
+            let mut original = Profile {
+                jdbc_url: url.into(),
+                ..Profile::default()
+            };
+            original.public_properties.clear();
+            original
+                .public_properties
+                .insert("ApplicationName".into(), "fixture".into());
+            let mut edited = original.clone();
+            update_tls_properties(&mut edited, &original, &original.ssl_mode(), "", "").unwrap();
+            assert_eq!(edited.public_properties, original.public_properties);
+        }
+    }
+
+    #[test]
+    fn explicit_tls_edits_change_only_requested_fields() {
+        let mut original = Profile::default();
+        original.public_properties.clear();
+        let mut edited = original.clone();
+        update_tls_properties(&mut edited, &original, "require", "/fixture/root.pem", "").unwrap();
+        assert_eq!(edited.public_properties["sslmode"], "require");
+        assert_eq!(edited.public_properties["sslrootcert"], "/fixture/root.pem");
+        let original = edited.clone();
+        update_tls_properties(&mut edited, &original, "require", "", "").unwrap();
+        assert!(!edited.public_properties.contains_key("sslrootcert"));
+    }
+
+    #[test]
+    fn unchanged_oracle_pem_preserves_file_uri_spelling() {
+        let mut original = Profile {
+            jdbc_url: "jdbc:oracle:thin:@tcps://localhost/service".into(),
+            ..Profile::default()
+        };
+        original.public_properties.clear();
+        let directory = tempfile::tempdir().unwrap();
+        let pem = directory.path().join("ca_root.pem");
+        original.set_oracle_pem(Some(&pem)).unwrap();
+        let uri = original.public_properties["oracle.net.wallet_location"]
+            .replace("ca_root", "ca%5Froot");
+        original
+            .public_properties
+            .insert("oracle.net.wallet_location".into(), uri);
+        let mut edited = original.clone();
+        let path = original.oracle_pem().unwrap();
+        update_tls_properties(
+            &mut edited,
+            &original,
+            "verify-full",
+            "",
+            path.to_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(edited.public_properties, original.public_properties);
     }
 }

@@ -14,15 +14,14 @@ pub struct NetworkEndpoint {
 }
 impl NetworkEndpoint {
     pub fn from_profile(profile: &Profile) -> Option<Self> {
-        let dialect = profile.dialect();
+        Self::from_jdbc_url(&profile.jdbc_url)
+    }
+    pub fn from_jdbc_url(url: &str) -> Option<Self> {
+        let dialect = SqlDialect::from_jdbc_url(url);
         let (scheme, tail, port) = match dialect {
-            SqlDialect::PostgreSql => (
-                "postgresql",
-                profile.jdbc_url.strip_prefix("jdbc:postgresql://")?,
-                5432,
-            ),
+            SqlDialect::PostgreSql => ("postgresql", url.strip_prefix("jdbc:postgresql://")?, 5432),
             SqlDialect::Oracle => {
-                let address = profile.jdbc_url.strip_prefix("jdbc:oracle:thin:@")?;
+                let address = url.strip_prefix("jdbc:oracle:thin:@")?;
                 if let Some(tail) = address.strip_prefix("tcps://") {
                     ("tcps", tail, 2484)
                 } else if !address.starts_with("//") && !address.starts_with("tcp://") {
