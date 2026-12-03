@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import struct
 import tomllib
+import zipfile
 from third_party import collect
 import sys
 
@@ -18,7 +19,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def hashes(root):
-    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file() and p.name != 'app-manifest.json'}
+    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file() and p != root / 'app-manifest.json'}
+
+
+def manifest_path(app):
+    return (app.parent if app.suffix == '.app' else app) / 'app-manifest.json'
+
+
+def archive_app(app, target):
+    output = app.parent / f'db-workbench-{target}.zip'
+    with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in [app, *sorted(app.rglob('*'))]:
+            archive.write(path, path.relative_to(app.parent))
+        if app.suffix == '.app':
+            archive.write(manifest_path(app), 'app-manifest.json')
+    return output
 
 
 def validate_binary(binary, target):
@@ -77,10 +92,21 @@ def package(binary, runtime_bundle, output, version=None):
         shutil.copy2(binary, executable)
         shutil.copy2(ROOT / 'LICENSE', resources / 'licenses' / 'db-workbench-MIT.txt')
         collect(ROOT, resources / 'licenses' / 'rust-components', expected)
+        signing = 'unsigned developer artifact'
+        if app.suffix == '.app':
+            # A build user's private umask must not make installed program resources unreadable.
+            app.chmod(0o755)
+            for entry in app.rglob('*'):
+                if entry.is_symlink():
+                    continue
+                entry.chmod(0o755 if entry.is_dir() or entry.stat().st_mode & 0o111 else 0o644)
+            subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(app)], check=True)
+            subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
+            signing = 'ad hoc bundle signature; no Developer ID or notarization'
         # App additions are accounted for separately from the immutable runtime manifest.
         git = subprocess.run(['git','rev-parse','HEAD'], cwd=ROOT, capture_output=True, text=True)
-        manifest = {'schema_version': 1, 'product': 'DB Workbench', 'version': version, 'target': expected, 'source_commit': git.stdout.strip() if git.returncode == 0 else None, 'runtime_source_commit': runtime_manifest.get('source_commit'), 'executable': executable.relative_to(app).as_posix(), 'resources': resources.relative_to(app).as_posix(), 'signing': 'unsigned developer artifact', 'files_sha256': hashes(app)}
-        (app / 'app-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
+        manifest = {'schema_version': 2, 'product': 'DB Workbench', 'version': version, 'target': expected, 'source_commit': git.stdout.strip() if git.returncode == 0 else None, 'runtime_source_commit': runtime_manifest.get('source_commit'), 'executable': executable.relative_to(app).as_posix(), 'resources': resources.relative_to(app).as_posix(), 'signing': signing, 'files_sha256': hashes(app)}
+        manifest_path(app).write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
     except BaseException:
         shutil.rmtree(output)
         raise

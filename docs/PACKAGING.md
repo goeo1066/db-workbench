@@ -1,6 +1,6 @@
 # DB Workbench native packages
 
-The current packaging pipeline prepares **unsigned developer builds**, not signed or notarized end-user installers. Successful packaging is separate from a passing native GUI/IME test.
+The macOS developer preview uses an ad hoc bundle signature. The Windows portable executable has no publisher certificate. Neither package has a production signing identity. The evidence records separate results for package integrity, native worksheets and OS input.
 
 ## Layout and runtime discovery contract
 
@@ -15,7 +15,7 @@ DB Workbench.app/
   Contents/Resources/worker/lib/gson-<version>.jar
   Contents/Resources/licenses/
   Contents/Resources/manifest.json
-  app-manifest.json
+app-manifest.json  (beside the .app in the ZIP)
 
 Windows:
 DBWorkbench/
@@ -64,7 +64,7 @@ Cargo and the native workflows pin the library to an immutable Git commit. Each 
 
 ## Distribution readiness
 
-Packaging scripts do not create signing certificates, bypass Gatekeeper, disable trust checks, or claim notarization. macOS distribution requires validated nested Java code signing and an accepted notarization result for the exact published artifact. Windows release signing and installer upgrade/uninstall behavior are also separate gates. The `.app` and portable directory are useful for local validation before those steps.
+macOS packages normalize application resource permissions for shared installation, seal the completed bundle ad hoc and run `codesign --verify --deep --strict` before and after ZIP extraction. The Mac ZIP includes a detached inventory beside the app. It covers the final executable, CodeResources and each bundled runtime file. Separately, general public distribution still requires a Developer ID identity, hardened-runtime review and Apple notarization. Windows publisher signing and installer upgrade/uninstall remain separate distribution checks.
 
 The [GPUI Kit packaging guide](https://gpui-kit.com/docs/packaging/) distinguishes executables, bundles, installers, and signing. Its native build advice informed this layout; application identity, runtime dependency files, and acceptance tests remain this project's responsibility.
 

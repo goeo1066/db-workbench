@@ -6,6 +6,8 @@
 
 macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64 개발자 미리보기는 `C:\Apps\DBWorkbench`처럼 영문으로 된 전체 경로에 압축을 푼다. 번들 Java 17의 실행기가 설치 경로의 한글을 읽는 단계에서 실패하기 때문이다. 한글 Windows 사용자 이름, DB 파일, 드라이버 JAR 및 워크시트 파일은 그대로 사용할 수 있다.
 
+공개 릴리스의 `SHA256SUMS`와 내려받은 ZIP의 SHA-256을 대조할 수 있다. macOS는 `shasum -a 256 파일명.zip`, Windows PowerShell은 `Get-FileHash 파일명.zip -Algorithm SHA256`을 사용한다. Mac 미리보기에는 앱 파일 무결성을 확인하는 ad hoc 서명이 있고, Apple Developer ID·공증과 Windows 배포자 서명은 없다. macOS에서 개발자를 확인할 수 없다는 메시지가 표시될 때의 운영체제 절차는 Apple 안내에서 확인할 수 있다. [Apple의 Mac 앱 열기 안내](https://support.apple.com/ko-kr/102445)
+
 ## SQLite로 시작하기
 
 1. Connections 옆의 **+**를 누르고 SQLite를 선택한다.
