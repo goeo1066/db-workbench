@@ -17,6 +17,7 @@ actions!(
         Disconnect,
         ShowCommands,
         ShowSettings,
+        ShowDrivers,
         ToggleTheme,
         NextQuery,
         PreviousQuery,
@@ -48,6 +49,12 @@ impl ActionInfo {
 
 pub fn registry() -> Vec<ActionInfo> {
     vec![
+        ActionInfo {
+            name: "Manage JDBC drivers",
+            mac: "",
+            windows: "",
+            action: || Box::new(ShowDrivers),
+        },
         ActionInfo {
             name: "Execute selected SQL / statement",
             mac: "cmd-enter",

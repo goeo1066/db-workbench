@@ -33,6 +33,11 @@ pub struct ProfileDraft {
 impl ProfileDraft {
     /// Reading and hashing user-selected JARs must run off the UI thread.
     pub fn validate_and_register(mut self) -> CoreResult<Profile> {
+        if self.profile.driver_id.is_some() {
+            self.profile = db_core::Store::open_default()?.resolve_profile_driver(&self.profile)?;
+            self.profile.validate()?;
+            return Ok(self.profile);
+        }
         self.profile.driver_jars = self
             .jar_paths
             .iter()
@@ -204,6 +209,33 @@ impl ConnectionForm {
         let _ = self.use_advanced(false, window, cx);
     }
 
+    pub fn select_driver(
+        &mut self,
+        driver: Option<&db_core::DriverDefinition>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.base.driver_id = driver.map(|driver| driver.id.clone());
+        // Preserve the observed revision on explicit detach so the store can
+        // distinguish it from an old application silently dropping the link.
+        if let Some(driver) = driver {
+            self.base.driver_revision = driver.revision;
+        }
+        if let Some(driver) = driver {
+            self.class.update(cx, |field, cx| {
+                field.set_value(driver.driver_class.clone(), window, cx)
+            });
+            let paths = driver
+                .driver_jars
+                .iter()
+                .map(|jar| jar.path.display().to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.jars
+                .update(cx, |field, cx| field.set_value(paths, window, cx));
+        }
+    }
+
     /// An in-memory revision stamp; password bytes are hashed, never retained here.
     pub fn snapshot(&self, cx: &App) -> [u8; 32] {
         use sha2::{Digest, Sha256};
@@ -228,6 +260,8 @@ impl ConnectionForm {
             hash.update(value.as_bytes());
         }
         hash.update(self.jars.read(cx).value().as_bytes());
+        hash.update(self.base.driver_id.as_deref().unwrap_or("").as_bytes());
+        hash.update(self.base.driver_revision.to_le_bytes());
         hash.update(
             format!(
                 "{}:{:?}:{}:{}:{}",
@@ -406,6 +440,67 @@ impl SettingsForm {
             .map_err(|_| invalid())?;
         prefs.validate()?;
         Ok(prefs)
+    }
+}
+
+pub struct DriverForm {
+    pub base: db_core::DriverDefinition,
+    pub name: Entity<InputState>,
+    pub vendor: Entity<InputState>,
+    pub class: Entity<InputState>,
+    pub jars: Entity<TextareaState>,
+    pub is_default: bool,
+}
+impl DriverForm {
+    pub fn new(driver: db_core::DriverDefinition, window: &mut Window, cx: &mut App) -> Self {
+        Self {
+            name: cx.new(|cx| InputState::new(window, cx).default_value(driver.name.clone())),
+            vendor: cx.new(|cx| InputState::new(window, cx).default_value(driver.dbms.clone())),
+            class: cx
+                .new(|cx| InputState::new(window, cx).default_value(driver.driver_class.clone())),
+            jars: cx.new(|cx| {
+                TextareaState::new(window, cx).rows(4).default_value(
+                    driver
+                        .driver_jars
+                        .iter()
+                        .map(|jar| jar.path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            }),
+            is_default: driver.is_default,
+            base: driver,
+        }
+    }
+    pub fn snapshot(&self, cx: &App) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for input in [&self.name, &self.vendor, &self.class] {
+            let value = input.read(cx).value();
+            hash.update(value.len().to_le_bytes());
+            hash.update(value.as_bytes());
+        }
+        hash.update(self.jars.read(cx).value().as_bytes());
+        hash.update([u8::from(self.is_default)]);
+        hash.finalize().into()
+    }
+
+    pub fn draft(&self, cx: &App) -> (db_core::DriverDefinition, Vec<String>) {
+        let mut driver = self.base.clone();
+        driver.name = self.name.read(cx).value().trim().to_owned();
+        driver.dbms = self.vendor.read(cx).value().trim().to_owned();
+        driver.driver_class = self.class.read(cx).value().trim().to_owned();
+        driver.is_default = self.is_default;
+        let paths = self
+            .jars
+            .read(cx)
+            .value()
+            .lines()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect();
+        (driver, paths)
     }
 }
 
