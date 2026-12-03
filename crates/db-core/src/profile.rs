@@ -484,3 +484,17 @@ pub fn metadata_exact_pattern(identifier: &str) -> String {
         .replace('%', "\\%")
         .replace('_', "\\_")
 }
+
+/// Escape an exact metadata identifier for the validated JDBC driver family.
+/// Oracle JDBC uses `/` (DatabaseMetaData.getSearchStringEscape), whereas
+/// PostgreSQL uses `\\`. Keep the legacy helper's backslash contract unchanged.
+pub fn metadata_exact_pattern_for_dialect(identifier: &str, dialect: jdbc::SqlDialect) -> String {
+    if dialect == jdbc::SqlDialect::Oracle {
+        identifier
+            .replace('/', "//")
+            .replace('%', "/%")
+            .replace('_', "/_")
+    } else {
+        metadata_exact_pattern(identifier)
+    }
+}
