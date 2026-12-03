@@ -12,6 +12,17 @@ import tempfile
 from package_app import hashes, manifest_path, validate_binary
 
 
+def verify_shared_permissions(app):
+    for path in [app, *app.rglob('*')]:
+        if path.is_symlink():
+            continue
+        required = 0o005 if path.is_dir() else 0o004
+        mode = path.stat().st_mode & 0o7777
+        if mode & required != required:
+            raise RuntimeError(f'Installed Mac application contains an owner-only resource: '
+                               f'{path.relative_to(app)} (mode {mode:04o}, required bits {required:04o})')
+
+
 def verify(app, library_repo, environment=None):
     app, library_repo = Path(app).resolve(), Path(library_repo).resolve()
     metadata = manifest_path(app)
@@ -35,12 +46,7 @@ def verify(app, library_repo, environment=None):
         raise RuntimeError('Missing native dependency attribution')
     if app.suffix == '.app':
         if manifest['schema_version'] >= 2:
-            for path in [app, *app.rglob('*')]:
-                if path.is_symlink():
-                    continue
-                required = 0o005 if path.is_dir() else 0o004
-                if path.stat().st_mode & required != required:
-                    raise RuntimeError('Installed Mac application contains an owner-only resource')
+            verify_shared_permissions(app)
             subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
         with (app / 'Contents' / 'Info.plist').open('rb') as f: plist = plistlib.load(f)
         if plist['CFBundleExecutable'] != executable.name or plist['CFBundlePackageType'] != 'APPL':
