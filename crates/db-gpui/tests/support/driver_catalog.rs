@@ -50,6 +50,11 @@ async fn catalog_connect_profile(
     })?;
     h.action(cx, NewQuery).await?;
     automatic_remembered_connect(h, cx).await?;
+    h.sql(cx, "SELECT current_user::text").await?;
+    require(
+        h.rows(cx)? == vec![vec![jdbc::Value::Text(profile.username.clone())]],
+        "Catalog profile authenticated as another database account",
+    )?;
     disconnected_fixture(h, cx).await
 }
 
@@ -111,7 +116,22 @@ async fn catalog_create_profile(
     driver: &core::DriverDefinition,
     select: bool,
 ) -> Result<(), String> {
-    let base = postgres_fixture_profile()?;
+    let mut base = postgres_fixture_profile()?;
+    let mut password = fixture_var("JDBC_TEST_PASSWORD")?;
+    if label == "B" {
+        match (
+            std::env::var("JDBC_TEST_SECOND_USER"),
+            std::env::var("JDBC_TEST_SECOND_PASSWORD"),
+        ) {
+            (Ok(user), Ok(secret)) => {
+                require(user != base.username, "Second fixture account must differ")?;
+                base.username = user;
+                password = secret;
+            }
+            (Err(_), Err(_)) => {}
+            _ => return Err("Supply both second-account fixture variables".into()),
+        }
+    }
     h.action(cx, NewConnection).await?;
     h.wait(cx, "new connection defaults loaded", |v, _| {
         !v.driver_loading
@@ -150,9 +170,8 @@ async fn catalog_create_profile(
                     cx,
                 )
             });
-            f.password.update(cx, |i, cx| {
-                i.set_value(fixture_var("JDBC_TEST_PASSWORD").unwrap(), window, cx)
-            });
+            f.password
+                .update(cx, |i, cx| i.set_value(&password, window, cx));
             f.secret_policy = SecretPolicy::OsStore;
         } else {
             f.secret_policy = SecretPolicy::Never;
@@ -201,6 +220,17 @@ async fn catalog_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> Resu
             true,
         )
         .await?;
+        let sqlite_alternate = catalog_register_driver(
+            h,
+            cx,
+            "Fixture SQLite alternate",
+            "sqlite",
+            "org.sqlite.JDBC",
+            &PathBuf::from(fixture_var("DB_WORKBENCH_CATALOG_SQLITE_JAR")?),
+            false,
+        )
+        .await?;
+        catalog_sqlite_picker(h, cx, &sqlite, &sqlite_alternate).await?;
         catalog_create_profile(h, cx, "A", &main, false).await?;
         catalog_create_profile(h, cx, "B", &main, false).await?;
         catalog_create_profile(h, cx, "alternate", &alternate, true).await?;
@@ -262,7 +292,6 @@ async fn catalog_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> Resu
             "Relocation changed driver bytes",
         )?;
         let destination = destination.canonicalize().map_err(|e| e.to_string())?;
-        std::fs::remove_file(original).map_err(|e| e.to_string())?;
         h.action(cx, ShowDrivers).await?;
         h.wait(cx, "manager loaded for relocation", |v, _| {
             v.show_drivers && !v.driver_loading
@@ -330,12 +359,28 @@ async fn catalog_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> Resu
             h.rows(cx)? == original_backend,
             "Global driver update replaced an active database session",
         )?;
+        // Windows holds a loaded JAR open for the life of its JVM. The manager
+        // only registers the new path; it never requires deleting loaded files.
+        require(
+            original.is_file(),
+            "Manager unexpectedly removed the original driver",
+        )?;
         disconnected_fixture(h, cx).await?;
+        h.wait(cx, "original driver worker closed", |v, _| {
+            v.active_tab()
+                .is_some_and(|t| t.worker.is_none() && !t.busy)
+        })
+        .await?;
+        remove_catalog_original(original, cx).await?;
+        require(
+            !original.exists(),
+            "Fixture original remains after worker shutdown",
+        )?;
         for p in after.iter().filter(|p| p.dbms() == "postgresql") {
             catalog_connect_profile(h, cx, p).await?;
         }
         println!(
-            "PASS catalog-relocate: global manager updates both saved profiles, removed private original, Unicode relocated JAR, preserved secrets and independent vendor/version"
+            "PASS catalog-relocate: global manager updates both saved profiles, same active backend, worker shutdown then original removal, Unicode relocated JAR, preserved secrets and independent vendor/version"
         );
     } else if phase == "catalog-restart" {
         let profiles = catalog_profiles()?;
@@ -432,6 +477,96 @@ fn catalog_legacy_identity() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     println!(
         "PASS catalog-legacy-identity: schema {version}->3, exact original credential identity, OS-store policy, empty deletion outbox, current relocated catalog path; no OS secret access"
+    );
+    Ok(())
+}
+
+async fn remove_catalog_original(path: &std::path::Path, cx: &mut AsyncApp) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match std::fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if cfg!(windows)
+                    && error.raw_os_error() == Some(32)
+                    && Instant::now() < deadline =>
+            {
+                // Retry only Windows ERROR_SHARING_VIOLATION while the closed
+                // worker's process handles finish draining; all other errors fail.
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Cannot remove isolated original after worker shutdown: {error}"
+                ));
+            }
+        }
+    }
+}
+
+async fn catalog_sqlite_picker(
+    h: &NativeHarness,
+    cx: &mut AsyncApp,
+    default: &core::DriverDefinition,
+    alternate: &core::DriverDefinition,
+) -> Result<(), String> {
+    h.action(cx, NewConnection).await?;
+    h.wait(cx, "picker initial PostgreSQL default", |v, _| {
+        !v.driver_loading
+    })
+    .await?;
+    require(
+        h.update(cx, |v, _, _| {
+            v.form.as_ref().unwrap().base.dbms() == "postgresql"
+        })?,
+        "Picker fixture did not start with PostgreSQL",
+    )?;
+    let first = stability_directory()?.join("picker first.sqlite");
+    let second = stability_directory()?.join("picker 두번째.sqlite");
+    std::fs::write(&first, []).map_err(|e| e.to_string())?;
+    std::fs::write(&second, []).map_err(|e| e.to_string())?;
+    h.update(cx, |v, window, cx| {
+        v.form.as_ref().unwrap().password.update(cx, |i, cx| {
+            i.set_value("unsaved synthetic picker secret", window, cx)
+        });
+        v.apply_sqlite_path(first.to_str().unwrap(), window, cx);
+    })?;
+    h.wait(cx, "picker SQLite default loaded", |v, _| !v.driver_loading)
+        .await?;
+    require(
+        h.update(cx, |v, _, _| {
+            v.form.as_ref().unwrap().base.driver_id.as_ref() == Some(&default.id)
+        })?,
+        "Choosing SQLite file from PostgreSQL did not select SQLite default",
+    )?;
+    retained_form_secret(h, cx, "unsaved synthetic picker secret")?;
+    h.update(cx, |v, window, cx| {
+        v.select_driver(Some(alternate.id.clone()), window, cx);
+        v.apply_sqlite_path(second.to_str().unwrap(), window, cx);
+    })?;
+    h.wait(cx, "picker SQLite alternate retained", |v, _| {
+        !v.driver_loading
+    })
+    .await?;
+    require(
+        h.update(cx, |v, _, cx| {
+            let f = v.form.as_ref().unwrap();
+            f.base.driver_id.as_ref() == Some(&alternate.id)
+                && f.class.read(cx).value().as_ref() == alternate.driver_class
+                && f.url.read(cx).value().contains("picker 두번째.sqlite")
+        })?,
+        "Choosing another SQLite file replaced the selected driver version or path",
+    )?;
+    retained_form_secret(h, cx, "unsaved synthetic picker secret")?;
+    h.update(cx, |v, window, cx| {
+        v.form = None;
+        v.focus_query(window, cx);
+        cx.notify();
+    })?;
+    println!(
+        "PASS catalog SQLite picker: PostgreSQL-to-SQLite default, explicit SQLite alternate preserved, masked form password retained"
     );
     Ok(())
 }
