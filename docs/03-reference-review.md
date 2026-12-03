@@ -215,3 +215,9 @@ DB Workbench의 비밀번호 정책은 프로젝트 설정이고, macOS 키체�
 ## Windows 설치 프로그램
 
 Windows Installer는 배포자 인증서로 MSI에 서명할 수 있다. 이 미리보기는 서명 상태를 다운로드 안내에 표시하고, 체크섬과 실제 설치 시험을 릴리스 검수에 포함한다. [Microsoft 설치 패키지 서명 안내](https://learn.microsoft.com/windows/win32/msi/authoring-a-fully-verified-signed-installation)
+
+## 공유 JDBC 드라이버의 참고점
+
+DataGrip의 Data Sources and Drivers 대화상자는 드라이버 파일과 기본 설정을 한 곳에서 정의하고 데이터 소스가 해당 드라이버를 선택하게 한다. DB Workbench도 연결별 접속 정보와 재사용할 드라이버 구성을 나눈다. [DataGrip 공식 안내](https://www.jetbrains.com/help/datagrip/data-sources-and-drivers-dialog.html)
+
+DBeaver의 Driver Manager는 드라이버에 하나 이상의 로컬 JAR과 JDBC 클래스를 등록할 수 있다. Oracle SQL Developer에는 추가 JDBC 드라이버를 애플리케이션 환경설정에 등록하는 방식이 있다. DB Workbench는 여기에 DBMS별 기본값과 기존 연결별 버전 고정을 함께 제공한다. [DBeaver Driver Manager](https://dbeaver.com/docs/dbeaver/Driver-Manager/) · [Oracle SQL Developer 환경설정](https://docs.oracle.com/en/database/oracle/sql-developer/24.3/rptug/sql-developer-concepts-usage.html)
