@@ -2,11 +2,11 @@
 
 배포 패키지는 JDBC를 실행할 Java 런타임을 포함한다. 접속할 DB에서 배포하는 JDBC JAR을 별도로 준비한다. JDBC JAR은 사용자의 계정 권한으로 실행되므로 신뢰하는 배포처의 파일을 선택한다.
 
-## 압축을 풀 위치
+## 설치
 
-macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64 개발자 미리보기는 `C:\Apps\DBWorkbench`처럼 영문으로 된 전체 경로에 압축을 푼다. 번들 Java 17의 실행기가 설치 경로의 한글을 읽는 단계에서 실패하기 때문이다. 한글 Windows 사용자 이름, DB 파일, 드라이버 JAR 및 워크시트 파일은 그대로 사용할 수 있다.
+macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64에서는 릴리스의 MSI를 실행하면 Program Files 아래에 설치되고 시작 메뉴에 DB Workbench가 추가된다. 이 미리보기의 MSI는 배포자 서명이 없어 설치 시 Windows가 알 수 없는 게시자로 표시할 수 있다. 포터블 ZIP은 `C:\Apps\DBWorkbench`처럼 영문으로 된 전체 경로에 압축을 푼다. 번들 Java 17의 실행기가 설치 경로의 한글을 읽는 단계에서 실패하기 때문이다. 한글 Windows 사용자 이름, DB 파일, 드라이버 JAR 및 워크시트 파일은 그대로 사용할 수 있다.
 
-공개 릴리스의 `SHA256SUMS`와 내려받은 ZIP의 SHA-256을 대조할 수 있다. macOS는 `shasum -a 256 파일명.zip`, Windows PowerShell은 `Get-FileHash 파일명.zip -Algorithm SHA256`을 사용한다. Mac 미리보기에는 앱 파일 무결성을 확인하는 ad hoc 서명이 있고, Apple Developer ID·공증과 Windows 배포자 서명은 없다. macOS에서 개발자를 확인할 수 없다는 메시지가 표시될 때의 운영체제 절차는 Apple 안내에서 확인할 수 있다. [Apple의 Mac 앱 열기 안내](https://support.apple.com/ko-kr/102445)
+공개 릴리스의 `SHA256SUMS`와 내려받은 MSI 또는 ZIP의 SHA-256을 대조할 수 있다. macOS는 `shasum -a 256 파일명.zip`, Windows PowerShell은 `Get-FileHash 파일명.zip -Algorithm SHA256`을 사용한다. Mac 미리보기에는 앱 파일 무결성을 확인하는 ad hoc 서명이 있고, Apple Developer ID·공증과 Windows 배포자 서명은 없다. macOS에서 개발자를 확인할 수 없다는 메시지가 표시될 때의 운영체제 절차는 Apple 안내에서 확인할 수 있다. [Apple의 Mac 앱 열기 안내](https://support.apple.com/ko-kr/102445)
 
 ## SQLite로 시작하기
 
@@ -29,7 +29,7 @@ macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64 개발자 �
 | Cassandra JDBC full bundle | `com.ing.data.cassandra.jdbc.CassandraDriver` | `jdbc:cassandra://localhost:9042/workbench?localdatacenter=datacenter1` |
 | Neo4j JDBC full bundle | `org.neo4j.jdbc.Neo4jDriver` | `jdbc:neo4j://localhost:7687?enableSQLTranslation=true` |
 
-사용자명과 비밀번호는 전용 필드에 입력한다. PostgreSQL 기본 TLS 모드는 `verify-full`이다. 사설 인증기관을 쓰면 프로필에서 CA 파일 경로를 지정한다. 호스트명은 인증서에 등록된 이름과 일치해야 한다.
+사용자명과 비밀번호는 전용 필드에 입력한다. 추가 창에서 연결 테스트를 해도 입력한 비밀번호는 마스킹된 채 남는다. **Remember password → OS secure store**로 저장하면 다음 접속에서 키체인이나 Windows 자격 증명 관리자의 값을 사용한다. 이전 버전에서 값이 저장되지 않았다면 연결을 편집해 한 번 입력하고 저장한다. PostgreSQL 기본 TLS 모드는 `verify-full`이다. 사설 인증기관을 쓰면 프로필에서 CA 파일 경로를 지정한다. 호스트명은 인증서에 등록된 이름과 일치해야 한다.
 
 인스턴스 SID를 받았다면 **Oracle → Basic connection → SID**를 선택하고 호스트·포트·SID를 입력한 뒤 **Test connection**을 누른다. 고급 URL에 위 SID 예시를 직접 입력해도 된다. 특정 PDB에 접속할 때는 해당 PDB의 서비스 이름을 선택한다.
 
@@ -40,6 +40,8 @@ Cassandra에서는 URL의 `workbench`를 기존 keyspace 이름으로, `datacent
 Neo4j의 SQL 변환은 full bundle 드라이버에서 사용한다. `SELECT 1 AS value`로 연결을 확인할 수 있다. 현재 검증 대상은 스칼라 결과와 표 형태의 메타데이터다. Cypher 편집과 그래프 시각화는 후속 범위다. 드라이버는 [pgJDBC](https://jdbc.postgresql.org/download/), [Oracle JDBC](https://www.oracle.com/database/technologies/appdev/jdbc-downloads.html), [Neo4j JDBC](https://neo4j.com/docs/jdbc-manual/current/)에서 확인한다.
 
 ## 실행·취소·복구
+
+`SELECT 1 FROM dual;`처럼 단일 SQL 문장을 세미콜론으로 끝내도 된다. DB Workbench는 실행할 복사본에서 마지막 구분자를 제거하고 워크시트 및 SQL 파일에 작성한 원문을 유지한다.
 
 - 여러 문장을 편집한 경우 실행할 문장을 선택한다. 앱은 한 번에 단일 문장을 제출한다. 실행 중인 탭과 그 탭에 연결된 프로필을 확인할 수 있다.
 - 수동 트랜잭션에서 **Commit**은 변경 사항을 확정하고 **Rollback**은 보류 중인 변경을 되돌린다. Oracle에서 DDL은 DB 자체의 암묵적 커밋을 일으킬 수 있다. 연결이 끊겨 쓰기 결과가 불확실하면 다른 세션에서 확인한다.

@@ -211,3 +211,7 @@ DataGrip은 Oracle 연결을 만들 때 SID와 서비스 이름을 고르게 하
 ## OS 저장소와 워크시트 실행
 
 DB Workbench의 비밀번호 정책은 프로젝트 설정이고, macOS 키체인의 항목 접근 권한과 Windows 로그온 사용자의 자격 증명 집합은 운영체제가 관리한다. 최초에 권한 대화상자가 보였는지는 저장 성공을 판정하는 기준이 될 수 없다. 워크시트 시험에서는 입력 원문과 실제 JDBC 질의를 각각 확인한다. [Apple 키체인 접근 안내](https://support.apple.com/guide/mac-help/kychn002/mac) · [Microsoft 자격 증명 읽기](https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw)
+
+## Windows 설치 프로그램
+
+Windows Installer는 배포자 인증서로 MSI에 서명할 수 있다. 이 미리보기는 서명 상태를 다운로드 안내에 표시하고, 체크섬과 실제 설치 시험을 릴리스 검수에 포함한다. [Microsoft 설치 패키지 서명 안내](https://learn.microsoft.com/windows/win32/msi/authoring-a-fully-verified-signed-installation)
