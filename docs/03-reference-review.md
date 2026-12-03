@@ -203,3 +203,7 @@ SQL/세션 비동기 상태 정합성 재검토: DataGrip형 독립 편집·세�
 T-25 배포 검수에서 실행 파일의 링커 서명만으로는 리소스가 포함된 macOS 앱의 전체 서명이 유효하지 않음을 재현했다. 앱 단위 봉인, ZIP 인벤토리, Apple이 확인한 배포자·공증의 세 결과를 각각 검사한다. [Apple의 macOS 앱 열기 안내](https://support.apple.com/en-us/102445)
 
 단계1→2→3 화면 정합성 재검토: DataGrip의 실행/트랜잭션 액션 접근성, Postico의 간결한 연결 설명을 유지하도록 좁은 창 wrapping과 SQLite transport 명칭을 정정했다. GPUI Kit 공식 TitleBar::window_options 계약을 따라 native/custom 제목 표시줄 중복을 없애고 앱 종료 확인 정책과 정합성을 맞췄다.
+
+## Oracle SID 참고점
+
+DataGrip은 Oracle 연결을 만들 때 SID와 서비스 이름을 고르게 하고 선택에 따라 입력 필드의 이름을 바꾼다. Workbench도 이 구분을 기본 연결에 표시한다. Thin 드라이버에 전달하는 TCP SID 형식은 Oracle의 `@host:port:SID` 예제를 따른다. [DataGrip Oracle 연결](https://www.jetbrains.com/help/datagrip/oracle.html) · [Oracle 19c JDBC 드라이버](https://docs.oracle.com/en/database/oracle/oracle-database/19/jajdb/oracle/jdbc/OracleDriver.html)

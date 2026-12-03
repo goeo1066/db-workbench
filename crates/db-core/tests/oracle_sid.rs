@@ -1,0 +1,91 @@
+//! Opt-in disposable Oracle Free test; never uses a user database.
+use db_core::{jdbc::*, *};
+use std::{collections::BTreeMap, time::Duration};
+
+fn profile(name: &str, sid: bool) -> Profile {
+    let endpoint = NetworkEndpoint {
+        dialect: SqlDialect::Oracle,
+        host: "127.0.0.1".into(),
+        port: std::env::var("ORACLE_SID_TEST_PORT")
+            .expect("isolated fixture port")
+            .parse()
+            .unwrap(),
+        database: name.into(),
+        oracle_tcps: false,
+        oracle_sid: sid,
+    };
+    let profile = Profile {
+        jdbc_url: endpoint.to_jdbc_url().unwrap(),
+        username: "C##JDBC_SID".into(),
+        driver_class: "oracle.jdbc.OracleDriver".into(),
+        driver_jars: vec![
+            DriverJar::register(std::env::var("JDBC_TEST_ORACLE_JAR").expect("pinned driver"))
+                .unwrap(),
+        ],
+        public_properties: BTreeMap::new(),
+        ..Default::default()
+    };
+    assert_eq!(NetworkEndpoint::from_profile(&profile).unwrap(), endpoint);
+    profile.validate().unwrap();
+    profile
+}
+fn connect(profile: &Profile) -> Result<Session> {
+    let (driver, options) = profile
+        .connection_options(&std::env::var("ORACLE_SID_TEST_PASSWORD").expect("synthetic password"))
+        .unwrap();
+    Session::connect(
+        RuntimeConfig {
+            java_path: std::env::var("JDBC_TEST_JAVA")
+                .expect("reduced runtime")
+                .into(),
+            worker_jar: std::env::var("JDBC_TEST_WORKER")
+                .expect("built worker")
+                .into(),
+            request_timeout: Duration::from_secs(15),
+            ..Default::default()
+        },
+        driver,
+        options,
+    )
+}
+#[test]
+#[ignore = "requires disposable Oracle Free fixture; no user endpoints"]
+fn generated_sid_reaches_cdb_and_service_reaches_pdb() {
+    for (name, sid, container) in [("FREE", true, "CDB$ROOT"), ("FREEPDB1", false, "FREEPDB1")] {
+        let profile = profile(name, sid);
+        let mut session = connect(&profile).expect("isolated Oracle connection");
+        let result = session.execute("SELECT SYS_CONTEXT('USERENV', 'INSTANCE_NAME'), SYS_CONTEXT('USERENV', 'CON_NAME'), 1 FROM dual", &[], ExecuteOptions::default()).unwrap();
+        let QueryResult::Rows { page, .. } = result else {
+            panic!("expected rows")
+        };
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0][0], Value::Text("FREE".into()));
+        assert_eq!(page.rows[0][1], Value::Text(container.into()));
+        assert_eq!(page.rows[0][2], Value::Decimal("1".into()));
+        session.close(ClosePolicy::RollbackPending).unwrap();
+        println!(
+            "Oracle URL mode={} identifier={} instance=FREE container={} SELECT1=pass",
+            if sid { "SID" } else { "service" },
+            name,
+            container
+        );
+    }
+    for sid in ["FREEPDB1", "INVALIDSID"] {
+        let error = match connect(&profile(sid, true)) {
+            Ok(mut session) => {
+                session.close(ClosePolicy::RollbackPending).unwrap();
+                panic!("service/invalid name must not be accepted as a SID")
+            }
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.vendor_code,
+            Some(12505),
+            "expected listener SID rejection"
+        );
+        println!(
+            "SID={} rejected: SQLState={:?}, vendor={:?}",
+            sid, error.sql_state, error.vendor_code
+        );
+    }
+}

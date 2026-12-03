@@ -117,3 +117,9 @@
 - DataGrip의 실행/취소/Find Action과 세션 문맥 표시를 공통 action registry와 대조했다. 지원하지 않는 명령을 키맵에 표시하지 않는다.
 - DBeaver의 driver 등록 및 navigator, SQL Developer의 명시적인 거래 종료, Postico의 간결한 연결 편집을 각각 프로필·탐색기·종료 선택 동작에 대조했다. 공식 링크는 [참고 검토서](03-reference-review.md)에 있다.
 - System/Light/Dark가 editor, toolbar, grid, dialog에 일관되게 적용되는지 최종 GUI 검사에서 확인한다.
+
+## Oracle SID 연결 검수
+
+- 목표와 시험. Workbench에서 생성한 SID `FREE`로 Oracle AI Database 26ai Free 23.26.4에 접속해 인스턴스 `FREE`, 컨테이너 `CDB$ROOT`, 조회값 1을 확인했다. 같은 계정과 리스너에서 서비스 이름 `FREEPDB1`은 해당 PDB에 접속했다. PDB 서비스 이름 또는 등록되지 않은 이름을 SID로 넣으면 리스너가 ORA-12505를 반환했다. 이 실서버 시험은 Linux x64, JDBC Thin TCP 환경에서 수행했다. [실행 로그](https://github.com/goeo1066/db-workbench/actions/runs/47016585314)
+- 상세 설계. DNS 호스트와 대괄호 IPv6 주소의 프로필 저장·재열기, 고급 URL 왕복, 서비스 이름과 SID의 자격 증명 분리, 기존 TCPS 서비스 보존을 회귀 시험에 포함했다. 두 데스크톱 OS의 네이티브 폼 및 패키지 실행 결과는 배포 항목에서 확인할 수 있다. [배포 기록](https://github.com/goeo1066/db-workbench/releases)
+- 참고 UX. 기본 연결에서 **Service name** 또는 **SID**를 고른 뒤 해당 이름을 입력한다. 암호화된 서비스 프로필을 열었을 때 TCPS 설정을 유지한다. [참고 근거](03-reference-review.md)

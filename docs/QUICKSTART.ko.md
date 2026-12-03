@@ -23,12 +23,15 @@ macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64 개발자 �
 | 대상 | 드라이버 클래스 | URL 예시 |
 |---|---|---|
 | PostgreSQL | `org.postgresql.Driver` | `jdbc:postgresql://db.example:5432/app` |
-| Oracle Thin | `oracle.jdbc.OracleDriver` | `jdbc:oracle:thin:@//db.example:1521/service` |
+| Oracle 서비스 이름 | `oracle.jdbc.OracleDriver` | `jdbc:oracle:thin:@//db.example:1521/service` |
+| Oracle SID (TCP) | `oracle.jdbc.OracleDriver` | `jdbc:oracle:thin:@db.example:1521:ORCL` |
 | Oracle TCPS | `oracle.jdbc.OracleDriver` | `jdbc:oracle:thin:@tcps://db.example:2484/service` |
 | Cassandra JDBC full bundle | `com.ing.data.cassandra.jdbc.CassandraDriver` | `jdbc:cassandra://localhost:9042/workbench?localdatacenter=datacenter1` |
 | Neo4j JDBC full bundle | `org.neo4j.jdbc.Neo4jDriver` | `jdbc:neo4j://localhost:7687?enableSQLTranslation=true` |
 
 사용자명과 비밀번호는 전용 필드에 입력한다. PostgreSQL 기본 TLS 모드는 `verify-full`이다. 사설 인증기관을 쓰면 프로필에서 CA 파일 경로를 지정한다. 호스트명은 인증서에 등록된 이름과 일치해야 한다.
+
+인스턴스 SID를 받았다면 **Oracle → Basic connection → SID**를 선택하고 호스트·포트·SID를 입력한 뒤 **Test connection**을 누른다. 고급 URL에 위 SID 예시를 직접 입력해도 된다. 특정 PDB에 접속할 때는 해당 PDB의 서비스 이름을 선택한다.
 
 Oracle TCPS에서는 인증서와 일치하는 호스트 이름과 서비스 이름을 쓴다. 사설 CA라면 **Oracle TCPS · local CA PEM file**에 접근 가능한 절대 경로를 지정한다. 워크시트에 `SELECT 1 FROM dual`을 입력해 확인할 수 있다.
 
