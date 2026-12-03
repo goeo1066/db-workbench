@@ -1,0 +1,56 @@
+# TEMPORARY BRANCH-ONLY TEST. Never merge this workflow into main/develop.
+name: MSI interactive trial using verified alpha4 payload
+on:
+  push:
+    branches: ['codex/feature/msi-interactive']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  interactive:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/cache@v4
+        with:
+          path: target/released-alpha4
+          key: released-alpha4-windows-25df201bcbfef2f4-1cb3906824ed2d08
+      - name: Verify frozen published alpha4 MSI and portable payload
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, pathlib, urllib.request, zipfile
+          root=pathlib.Path('target/released-alpha4')
+          root.mkdir(parents=True,exist_ok=True)
+          for name,digest in [('db-workbench-windows-x86_64.zip','25df201bcbfef2f434f905201807d687dfe16c62d51e870064b1656b427b8281'),('db-workbench-windows-x86_64.msi','1cb3906824ed2d0868237ab569567f9f5bc0e3c8ea908d07a6430a2d7513e6ad')]:
+              path=root/name
+              if not path.exists(): urllib.request.urlretrieve('https://github.com/goeo1066/db-workbench/releases/download/v0.1.0-alpha.4/'+name,path)
+              assert hashlib.sha256(path.read_bytes()).hexdigest()==digest, name
+          with zipfile.ZipFile(root/'db-workbench-windows-x86_64.zip') as archive: archive.extractall('target/trial-payload')
+          '@ | python -
+      - name: Build trial 0.1.5 MSI without modifying released payload bytes
+        shell: pwsh
+        run: |
+          @'
+          import pathlib, sys
+          sys.path.insert(0,'scripts')
+          from windows_msi import compile_msi
+          app=next(pathlib.Path('target/trial-payload').rglob('app-manifest.json')).parent.resolve()
+          pathlib.Path('target/trial-app-path.txt').write_text(str(app),encoding='utf-8')
+          compile_msi(app,pathlib.Path('target/trial-alpha5.msi').resolve(),'0.1.5','0.1.0-alpha.5')
+          '@ | python -
+      - name: Exercise normal full UI cancel install Finish and actual alpha4 upgrade
+        shell: pwsh
+        run: |
+          $app = Get-Content target/trial-app-path.txt
+          python scripts/verify_windows_msi_interactive.py target/trial-alpha5.msi $app target/interactive-evidence --version 0.1.0-alpha.5 --previous-msi target/released-alpha4/db-workbench-windows-x86_64.msi --previous-version 0.1.0-alpha.4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msi-interactive-trial-evidence
+          path: target/interactive-evidence
+          if-no-files-found: warn
