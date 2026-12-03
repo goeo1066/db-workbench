@@ -24,6 +24,16 @@ pub enum Command {
     },
     CloseCallCursor(ResultId),
     CloseCall(CallId),
+    LoadTable {
+        identity: crate::TableIdentity,
+        options: ExecuteOptions,
+    },
+    ApplyTable {
+        schema: crate::TableSchema,
+        updates: Vec<crate::TableUpdate>,
+        refresh: crate::TableUpdate,
+        options: ExecuteOptions,
+    },
     Execute {
         sql: String,
         parameters: Vec<Parameter>,
@@ -48,6 +58,14 @@ pub enum Command {
     },
 }
 pub enum EventKind {
+    TableLoaded {
+        schema: crate::TableSchema,
+        result: QueryResult,
+    },
+    TableApplied {
+        outcome: ApplyOutcome,
+        refreshed: CoreResult<QueryResult>,
+    },
     Connected {
         capabilities: Capabilities,
         worksheet: WorksheetCapabilities,
@@ -119,6 +137,8 @@ impl JdbcBackend {
         };
     }
 }
+include!("table_backend.rs");
+
 impl SessionBackend for JdbcBackend {
     fn perform(&mut self, command: Command) -> CoreResult<EventKind> {
         Ok(match command {
@@ -138,6 +158,13 @@ impl SessionBackend for JdbcBackend {
                 self.session.close_call(id)?;
                 EventKind::CallClosed
             }
+            Command::LoadTable { identity, options } => self.load_table(identity, options)?,
+            Command::ApplyTable {
+                schema,
+                updates,
+                refresh,
+                options,
+            } => self.apply_table(schema, updates, refresh, options)?,
             Command::Execute {
                 sql,
                 parameters,

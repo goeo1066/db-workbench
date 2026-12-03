@@ -36,3 +36,6 @@ pub enum CoreError {
     Jdbc(#[from] jdbc::Error),
 }
 pub type CoreResult<T> = Result<T, CoreError>;
+
+mod table_data;
+pub use table_data::*;

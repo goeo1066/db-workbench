@@ -238,6 +238,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         multicaret_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
     }
+    if phase == "table-data" {
+        table_data_case(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "storage-retry" {
         storage_retry_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
@@ -962,6 +966,7 @@ pub fn native_test_main() {
         if phase == "remembered-stale" {
             seed_stale_remembered().expect("synthetic stale credential");
         }
+        if phase == "table-data" { prepare_table_data_fixture().expect("private table data fixture"); }
         if phase == "postgres" {
             prepare_postgres().expect("isolated loopback PostgreSQL fixtures");
         }
@@ -1074,8 +1079,8 @@ pub fn native_test_main() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&root).expect("isolated test directory");
-    for phase in ["routine", "storage-retry", "flow", "restore", "verify-theme", "multicaret"] {
-        let phase_state = if matches!(phase, "multicaret" | "routine") {
+    for phase in ["routine", "table-data", "storage-retry", "flow", "restore", "verify-theme", "multicaret"] {
+        let phase_state = if matches!(phase, "multicaret" | "routine" | "table-data") {
             root.join(phase)
         } else {
             root.clone()

@@ -23,6 +23,7 @@ mod app {
     include!("support/driver_catalog.rs");
 
     include!("support/grid_driver.rs");
+    include!("support/table_data_driver.rs");
 }
 fn main() {
     app::native_test_main();
