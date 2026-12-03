@@ -2,11 +2,11 @@
 
 DB Workbench is a native desktop SQL client written in Rust. Each worksheet owns a JDBC session in a separate Java process. Open two tabs to work with independent transactions. The sidebar shows connections and database objects, and the result grid loads data a page at a time.
 
-[한국어 사용 안내](docs/QUICKSTART.ko.md)
+[한국어 사용 안내](docs/QUICKSTART.ko.md) · [기능별 검수 결과](docs/04-acceptance-review.md)
 
 ## Install the developer preview
 
-Use the archive for your operating system from [Releases](https://github.com/goeo1066/db-workbench/releases). On Apple Silicon, move the extracted app to Applications. On Windows x64, extract the app to an ASCII path such as `C:\Apps\DBWorkbench`. The bundled Java 17 launcher requires this for the installation directory. Database files, profiles and driver JARs can use Unicode paths.
+Use the archive for your operating system from [Releases](https://github.com/goeo1066/db-workbench/releases). On Apple Silicon, move the extracted app to Applications. On Windows x64, extract the app to an ASCII path such as `C:\Apps\DBWorkbench`. The bundled Java 17 launcher requires this for the installation directory. The macOS preview is ad hoc sealed and lacks Apple notarization. The Windows preview has no publisher signature. Database files, profiles and driver JARs can use Unicode paths.
 
 ## Try a worksheet
 
@@ -43,3 +43,5 @@ See [native packaging](docs/PACKAGING.md) for assembly and package verification,
 [Goals and tests](docs/01-goals-and-tests.md) · [Detailed product specification](docs/02-product-spec.md) · [DataGrip, DBeaver, SQL Developer and Postico design references](docs/03-reference-review.md)
 
 MIT license. JDBC drivers remain subject to their respective licenses.
+
+The [worksheet endurance report](docs/STABILITY.md) covers five hours of local Apple Silicon input and four hours each on hosted macOS and Windows. It includes exact recovery, input timing and separate native/JVM memory measurements.

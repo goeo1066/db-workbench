@@ -169,3 +169,35 @@ T-12의 동시 실행 시험과 ADR-019를 검토했다. 프로필은 여러 프
 추가 단계5 저장 검토: 메인 리뷰가 지적한 동시 저장 완료 순서 역전은 개발 결함으로 분류했다. 01 T-21→02 ADR-019→기존 SQL 유실 방지 목표를 순서대로 대조해 tab pending, background write 직렬화, content fingerprint 충돌 안내를 구현 지시했다. 이는 참고 제품의 내부 저장 구현을 추정하지 않는 독자 안전성 설계이며 파일 외부 writer 경쟁의 한계도 함께 명시한다.
 
 지속 타이핑의 recovery starvation 검토: idle-only debounce에는 최대 보존 지연이 없다는 설계 누락을 수정했다. 01 최대5초 checkpoint 시험→02 idle/maximum-age 정책→UI 변경 이벤트/저장 완료 이벤트 정합성 순으로 재검토했다. 부모 view의 매 글자 강제 repaint는 구현상의 불필요한 부담으로 분류해 상태 전환 때만 요청한다. 정밀 입력지연 측정의 후순위는 유지한다.
+
+T-22는 DataGrip에서 참고한 워크시트 실행 범위와 결과 영역을 편집 상태에서 함께 사용한다. 지연 수치는 같은 기기나 입력 경로에서 직접 측정한 값만 보고한다. 타 제품의 성능에 대한 비교 수치는 사용하지 않는다.
+
+T-22의 연속 한글/emoji 입력 시험에서 수분간 진행이 멈췄다. 첫 정체 시점에 채집한 UI 스택은 자동 줄바꿈의 CoreText 폭 측정에 있었고, 줄바꿈을 끈 별도 실행에서는 가려진 창의 이벤트 루프가 대기 상태였다. 두 경우를 분리해 검증한다. DataGrip의 소프트 랩은 선택 가능한 표시 모드다. 알파의 SQL 워크시트와 셀 검사기는 가로 스크롤을 기본으로 정하고 같은 DB·입력·복구 조건으로 다시 검증한다. [DataGrip의 코드 편집기 표시 설정](https://www.jetbrains.com/help/datagrip/settings-editor-general.html)
+
+DataGrip의 별도 SQL 파일을 편집하고 저장하는 흐름을 유지한다. 디스크에서 미리 발생한 변경은 충돌로 표시한다. Windows의 기존 파일 교체에는 원래 DACL을 보존하는 플랫폼 API를 사용한다. [DataGrip 파일 관리](https://www.jetbrains.com/help/datagrip/working-with-source-code.html) · [Windows 파일 교체 규약](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)
+
+DataGrip의 콘솔별 세션 문맥과 SQL Developer의 명시적 롤백을 T-24에서 교차 검증한다. 두 워크시트는 각기 다른 PostgreSQL 연결이고 취소·거래 종료는 해당 탭 하나에 적용된다. [DataGrip 쿼리 콘솔](https://www.jetbrains.com/help/datagrip/query-console.html)
+
+### T-23 참고 및 정합성 재검토 — 단계 3
+
+[DataGrip Data editor and viewer](https://www.jetbrains.com/help/datagrip/data-editor-and-viewer.html)는 결과 표와 별도 cell value editor를 함께 설명한다. 이 참고점을 readonly bounded grid와 delivered-value Inspector에 대응하며, DB Workbench가 데이터 편집/정렬/필터 전체를 제공한다는 의미로 확대하지 않는다. [DBeaver Data Editor](https://dbeaver.com/docs/dbeaver/Data-Editor/)와 기존 R-DB-01의 페이지 탐색 참고는 loaded rows·다음 페이지·cap 표시 시험에 대응한다. Postico의 간결한 작업 공간 원칙은 별도 숨겨진 fetch 없이 읽기용 inspector를 여는 흐름에 유지한다.
+
+01 T-23의 원문 요구 매핑→02의 실DB fixture/포커스/선택/가상화/clip 한도→기존 T-07/13/14/17 및 안전한 로컬 저장·데이터 제한 순서로 재검토했다. T-22 장시간 시험과 번호를 분리했고, 실제 OS 후보창·물리 마우스·정밀 성능을 이 자동화 합격으로 대체하지 않는다. hosted clipboard만 변경하고 로컬 clipboard는 전혀 접근하지 않는 제한은 기존 복사 기능 자체의 변경이 아니라 시험 실행 정책이다. 단계4에서 공용 GPUI event/selection API와 실제 JDBC 경로를 우선하여 추가한다.
+
+T-23 own-window 캡처는 참고 제품 기능을 모방하는 것이 아니라 미검증 픽셀 증거를 분리하기 위한 시험 보완이다. 01의 PID 한정/hosted 전용 정책→02 OS별 창 지정 capture→기존 실제 OS 입력 미검증 경계를 재대조했다. 캡처 실패 시 전체 화면으로 우회하지 않는다.
+
+시각 검수 수정의 단계 1→2→3 대조: DataGrip의 현재 데이터소스 문맥과 Postico의 간결한 연결 탐색 원칙에 맞춰 고정 PostgreSQL 표시를 실제 탭 프로필 설명으로 교정했다. 새 기능 범위를 늘리지 않고 연결 오인과 빈 상태 혼동을 제거한다.
+
+DataGrip, DBeaver, SQL Developer, Postico의 자산과 독립적으로 제작한 아이콘을 사용한다. OS별 패키지에 식별 아이콘이 실제로 들어갔는지 T-15에서 검사한다.
+
+T-25에서 DataGrip을 참고한 실행 키·세션 격리와 Postico에서 참고한 단순 연결 흐름을 실제 배포 리소스에 대조한다. 목표의 두 플랫폼, 제품 설계의 런타임 경로, 두 GUI 시나리오의 저장 정책과 다크 모드 마지막 복원을 다시 확인했다.
+
+T-21의 두 앱 동시 저장을 원래 충돌 대화상자, 파일 권한 보존 및 수정된 SQL을 열린 탭에 유지하는 요구와 대조했다. Windows는 파일 끝을 넘는 범위에 비차단 잠금을 둘 수 있다. 프로세스 또는 핸들 종료 시 OS가 이를 회수한다. [Microsoft File Locking](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfile)
+
+단계1→2→3 복구 재검토: 이 수정은 새 UX가 아니라 기존 미저장 SQL 보존 및 트랜잭션 확인 요구의 불합치를 바로잡는다. DataGrip형 분리된 SQL/트랜잭션 확인에서 후속 취소는 전체 탭 닫기의 취소이므로 복구 원문도 보존해야 한다. 실제 SQLite 회귀 fixture는 수정 전 초안 삭제 FAIL을 재현했다.
+
+SQL/세션 비동기 상태 정합성 재검토: DataGrip형 독립 편집·세션 작업은 종료 중 새 SQL 편집도 허용하므로, 이전 닫기 승인으로 미래 입력을 폐기해서는 안 된다. 단계1의 보존 기준과 단계2의 승인 revision 규칙으로 요구 무결성을 보완했고 기존 기능 범위를 유지한다.
+
+로컬 파일을 유지하는 워크시트와 별개로 복구 자료의 실제 쓰기·삭제 완료를 확인한다. T-21의 비정상 종료 복구 및 opt-in 보관 정책을 제품 설계의 저장소 잠금·닫기 경로에 대조했다.
+
+T-25 배포 검수에서 실행 파일의 링커 서명만으로는 리소스가 포함된 macOS 앱의 전체 서명이 유효하지 않음을 재현했다. 앱 단위 봉인, ZIP 인벤토리, Apple이 확인한 배포자·공증의 세 결과를 각각 검사한다. [Apple의 macOS 앱 열기 안내](https://support.apple.com/en-us/102445)

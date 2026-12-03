@@ -1,6 +1,6 @@
 # DB Workbench native packages
 
-The current packaging pipeline prepares **unsigned developer builds**, not signed or notarized end-user installers. Successful packaging is separate from a passing native GUI/IME test.
+The macOS developer preview uses an ad hoc bundle signature. The Windows portable executable has no publisher certificate. Neither package has a production signing identity. The evidence records separate results for package integrity, native worksheets and OS input.
 
 ## Layout and runtime discovery contract
 
@@ -9,12 +9,13 @@ macOS:
 DB Workbench.app/
   Contents/MacOS/db-workbench
   Contents/Info.plist
+  Contents/Resources/DBWorkbench.icns
   Contents/Resources/runtime/bin/java
   Contents/Resources/worker/jdbc-worker.jar
   Contents/Resources/worker/lib/gson-<version>.jar
   Contents/Resources/licenses/
   Contents/Resources/manifest.json
-  app-manifest.json
+app-manifest.json  (beside the .app in the ZIP)
 
 Windows:
 DBWorkbench/
@@ -57,13 +58,13 @@ A real test database and `JDBC_TEST_URL`, `JDBC_TEST_USER`, `JDBC_TEST_PASSWORD`
 
 The verifier checks all app file hashes, executable/Info.plist consistency, then independently verifies the copied runtime's original manifest. It executes the Rust JDBC smoke in a Unicode/space path, unrelated cwd, and environment without system Java access. This establishes the packaged JDBC dependency path, **not that a user can edit SQL or interact with the GUI**.
 
-Native CI invokes `jdbc-for-rust/scripts/ci_native.py` with this project's `verify_native.py` as its downstream command. The library's disposable TLS PostgreSQL cluster remains alive during client tests. Client verification builds all workspace targets, packages the release UI executable, creates the ZIP, extracts it, checks the package, and writes a layered evidence JSON. No scheduled workflows are configured.
+Native CI invokes `jdbc-for-rust/scripts/ci_native.py` with this project's `verify_native.py` as its downstream command. The library's disposable TLS PostgreSQL cluster remains alive during client tests. Client verification builds all workspace targets, packages the release UI executable and extracts its ZIP. The executable reports the full Cargo workspace version. Two native GUI scenarios use the extracted Java and worker. SQLite covers editor input, result-grid interaction, recovery and theme restoration. PostgreSQL covers authentication, two independent transactions, cancellation and reconnection state. The prerelease publisher checks the app version and source commit inside both ZIP files against the tag before publication. No scheduled workflows are configured.
 
-The development workflow currently checks out the library's `develop` ref because both repositories are being integrated. Before a release, freeze `JDBC_SOURCE_REF` and Cargo dependency resolution to a reviewed immutable commit and record both source SHAs. A floating development ref is not a reproducible release lock.
+Cargo and the native workflows pin the library to an immutable Git commit. Each application manifest records both the application source commit and the runtime package source commit.
 
 ## Distribution readiness
 
-Packaging scripts do not create signing certificates, bypass Gatekeeper, disable trust checks, or claim notarization. macOS distribution requires validated nested Java code signing and an accepted notarization result for the exact published artifact. Windows release signing and installer upgrade/uninstall behavior are also separate gates. The `.app` and portable directory are useful for local validation before those steps.
+macOS packages normalize application resource permissions for shared installation, seal the completed bundle ad hoc and run `codesign --verify --deep --strict` before and after ZIP extraction. The Mac ZIP includes a detached inventory beside the app. It covers the final executable, CodeResources and each bundled runtime file. Separately, general public distribution still requires a Developer ID identity, hardened-runtime review and Apple notarization. Windows publisher signing and installer upgrade/uninstall remain separate distribution checks.
 
 The [GPUI Kit packaging guide](https://gpui-kit.com/docs/packaging/) distinguishes executables, bundles, installers, and signing. Its native build advice informed this layout; application identity, runtime dependency files, and acceptance tests remain this project's responsibility.
 
@@ -87,3 +88,7 @@ from the required successful ASCII/space installation and actual TLS query.
 macOS continues to require successful full Unicode relocation. A wide-aware
 jpackage worker launcher remains future design work because its JVM/app argument
 contract differs from the current configurable `java -jar` process.
+
+## Application artwork
+
+The original [application artwork](../assets/app-icon.png) shows a cyan database stack and an ivory SQL caret on a blue square. On macOS, run `python3 scripts/build_icons.py` to regenerate the multi-resolution ICNS and ICO files from this source. The macOS bundle identifies its ICNS in Info.plist. The Windows binary embeds the icon group as resource 101. Native package verification reads the bundled icon on macOS and queries the executable through the Windows Shell API on Windows.

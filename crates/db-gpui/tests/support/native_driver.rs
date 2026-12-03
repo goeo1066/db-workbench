@@ -73,6 +73,34 @@ impl NativeHarness {
             .await;
         self.update(cx, |_, _, _| ())
     }
+    async fn key_chord(&self, cx: &mut AsyncApp, chord: &str) -> Result<(), String> {
+        let keystroke = self
+            .handle
+            .update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let keystroke = Keystroke::parse_with_os(chord, cx.platform_info().os)
+                    .expect("valid test chord");
+                window.dispatch_event(
+                    PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+                keystroke
+            })
+            .map_err(|error| error.to_string())?;
+        cx.background_executor()
+            .timer(Duration::from_millis(40))
+            .await;
+        self.handle
+            .update(cx, |_, window, cx| {
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
     fn edit_sql(&self, cx: &mut AsyncApp, sql: &str) -> Result<(), String> {
         self.update(cx, |view, window, cx| {
             let editor = view.active_tab().expect("tab").editor.clone();
@@ -203,6 +231,17 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     eprintln!("STAGE native task entered");
     h.wait(cx, "workspace loaded", |view, _| !view.storage_busy)
         .await?;
+    if phase == "stability" || phase == "stability-restore" {
+        return stability_case(&h, cx, phase == "stability-restore").await;
+    }
+    if phase == "storage-retry" {
+        storage_retry_case(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
+    if phase == "postgres" {
+        postgres_case(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "flow" {
         eprintln!("STAGE workspace loaded");
         h.action(cx, NewConnection).await?;
@@ -305,6 +344,20 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             let mut handler = ElementInputHandler::new(window.bounds(), form.jars.clone());
             handler.replace_text_in_range(Some(0..length), &jar, window, cx);
         })?;
+        h.update(cx, |view, window, cx| view.test_connection(window, cx))?;
+        h.wait(cx, "real form test connection closed", |view, _| {
+            !view.storage_busy
+                && view.test_worker.is_none()
+                && view.status == "Connection test succeeded · test session closed"
+        })
+        .await?;
+        require(
+            h.update(cx, |view, _, _| {
+                view.active_tab().unwrap().worker.is_none() && view.profiles.is_empty()
+            })?,
+            "Test connection consumed a query session or implicitly saved a profile",
+        )?;
+        println!("PASS connection-test controller opens and closes a separate real JDBC session");
         // Save button's production controller; no alternate data/worker path.
         h.update(cx, |view, window, cx| view.save_connection(window, cx))?;
         h.wait(cx, "profile saved", |view, _| {
@@ -328,6 +381,53 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         })
         .await?;
         println!("PASS native Connect action → core actor → real JVM SQLite");
+        h.update(cx, |view, window, cx| view.delete_connection(window, cx))?;
+        require(
+            h.update(cx, |view, window, cx| {
+                view.profiles.len() == 1 && !window.has_active_dialog(cx) && view.status_error
+            })?,
+            "Deleting an active connection was not blocked",
+        )?;
+        h.action(cx, NewQuery).await?;
+        h.edit_sql(cx, "SELECT 'second tab draft'")?;
+        h.action(cx, PreviousQuery).await?;
+        require(
+            h.update(cx, |view, _, cx| {
+                view.active_tab().unwrap().worker.is_some()
+                    && view.active_tab().unwrap().editor.read(cx).value().as_ref() == INITIAL_SQL
+            })?,
+            "Tab switch lost the original session or SQL",
+        )?;
+        h.action(cx, NextQuery).await?;
+        require(
+            h.update(cx, |view, _, cx| {
+                view.active_tab().unwrap().worker.is_none()
+                    && view.active_tab().unwrap().editor.read(cx).value().as_ref()
+                        == "SELECT 'second tab draft'"
+            })?,
+            "Tab switch leaked a session or replaced the second draft",
+        )?;
+        h.action(cx, CloseQuery).await?;
+        require(
+            h.update(cx, |_, window, cx| window.has_active_dialog(cx))?,
+            "Second dirty tab did not prompt on close",
+        )?;
+        h.update(cx, |view, window, cx| {
+            window.close_dialog(cx);
+            let tab = view.active_tab_mut().unwrap();
+            tab.dirty = false;
+            let id = tab.id;
+            view.close_tab_after_edits(id, window, cx);
+        })?;
+        require(
+            h.update(cx, |view, _, _| {
+                view.tabs.len() == 1 && view.active_tab().unwrap().worker.is_some()
+            })?,
+            "Closing second tab affected the original session",
+        )?;
+        println!(
+            "PASS tab switch preserves independent SQL/session and active-profile deletion is blocked"
+        );
         input_protocol(&h, cx).await?;
         h.sql(
             cx,
@@ -376,6 +476,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             "Column metadata did not contain two columns",
         )?;
         println!("PASS lazy table/column metadata through real worker");
+        grid_workflow(&h, cx).await?;
         let selected_sql = "SELECT 999 AS ignored; SELECT 42 AS selected_value";
         h.edit_sql(cx, selected_sql)?;
         h.update(cx, |view, _, cx| {
@@ -386,7 +487,15 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
                 );
             });
         })?;
-        h.action(cx, ExecuteQuery).await?;
+        h.key_chord(
+            cx,
+            if cfg!(target_os = "macos") {
+                "cmd-enter"
+            } else {
+                "ctrl-enter"
+            },
+        )
+        .await?;
         h.wait(cx, "selected statement result", |view, _| {
             view.active_tab()
                 .is_some_and(|tab| !tab.busy && tab.has_result)
@@ -401,9 +510,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             }),
             "Selected SQL did not execute independently of other statements",
         )?;
-        println!(
-            "PASS selected SQL executes exactly one statement from a multiple-statement editor"
-        );
+        println!("PASS configured execute keyboard chord runs exactly the selected statement");
         eprintln!("STAGE entering manual transaction");
         h.update(cx, |view, window, cx| view.toggle_auto_commit(window, cx))?;
         h.wait(cx, "manual transaction", |view, _| {
@@ -441,6 +548,27 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             "Commit escaped the failed transaction guard",
         )?;
         println!("PASS failed transaction blocks execute/commit and preserves rollback/close");
+        h.wait(cx, "checkpoint before cancelled close", |view, _| {
+            view.active_tab().is_some_and(|tab| tab.persisted_revision == tab.recovery_revision && !view.recovery_busy)
+        }).await?;
+        let draft_id = h.update(cx, |view, window, cx| {
+            let tab = view.active_tab().unwrap();
+            let id = tab.id;
+            let draft_id = tab.draft_id.clone();
+            view.close_tab_after_edits(id, window, cx);
+            draft_id
+        })?;
+        require(h.update(cx, |_, window, cx| window.has_active_dialog(cx))?, "Pending close did not require transaction resolution")?;
+        h.update(cx, |view, window, cx| {
+            window.close_dialog(cx);
+            view.quitting = false;
+        })?;
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        h.wait(cx, "cancelled-close recovery settled", |view, _| !view.recovery_busy && view.draft_deletions.is_empty()).await?;
+        let drafts = cx.background_spawn(async { Store::open_default()?.drafts() }).await.map_err(|e| e.to_string())?;
+        require(drafts.iter().any(|draft| draft.tab_id == draft_id && draft.sql.contains("duplicate")), "Cancelled pending-transaction close deleted the still-open SQL recovery checkpoint")?;
+        println!("PASS cancelled transaction-close preserves the current SQL recovery checkpoint");
+
         h.action(cx, Disconnect).await?;
         require(
             h.update(cx, |_, window, cx| window.has_active_dialog(cx))?,
@@ -449,13 +577,19 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         h.update(cx, |view, window, cx| {
             window.close_dialog(cx);
             let id = view.active_tab().unwrap().id;
-            view.resolve_and_close(id, false, false, cx);
+            view.resolve_and_close(id, false, true, cx);
+            let editor = view.active_tab().unwrap().editor.clone();
+            let length = editor.read(cx).value().encode_utf16().count();
+            let mut handler = ElementInputHandler::new(window.bounds(), editor);
+            handler.replace_text_in_range(Some(0..length), "SELECT 'typed while closing'", window, cx);
         })?;
         h.wait(cx, "rollback and disconnect", |view, _| {
-            view.active_tab()
+            view.tabs.is_empty() || view.active_tab()
                 .is_some_and(|tab| !tab.busy && tab.worker.is_none())
         })
         .await?;
+        require(h.update(cx, |view, _, cx| view.active_tab().is_some_and(|tab| tab.dirty && tab.editor.read(cx).value().as_ref() == "SELECT 'typed while closing'"))?, "New SQL typed during async close was discarded")?;
+        println!("PASS SQL typed during asynchronous close remains in an open disconnected tab");
         h.action(cx, Connect).await?;
         h.wait(cx, "reconnect", |view, _| {
             view.active_tab()
@@ -475,6 +609,29 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
                 .is_some_and(|tab| !tab.busy && tab.worker.is_none())
         })
         .await?;
+        h.update(cx, |view, window, cx| view.delete_connection(window, cx))?;
+        require(
+            h.update(cx, |_, window, cx| window.has_active_dialog(cx))?,
+            "Disconnected profile deletion did not ask for confirmation",
+        )?;
+        h.update(cx, |view, window, cx| {
+            window.close_dialog(cx);
+            let profile = view.selected_profile().unwrap();
+            view.delete_profile_background(profile, cx);
+        })?;
+        h.wait(cx, "profile deleted", |view, _| {
+            !view.storage_busy && view.profiles.is_empty()
+        })
+        .await?;
+        require(
+            h.update(cx, |view, _, _| {
+                view.tabs.len() == 1 && view.active_tab().unwrap().profile.is_none()
+            })?,
+            "Profile deletion did not retain SQL and remove stale connection context",
+        )?;
+        println!(
+            "PASS confirmed profile deletion preserves SQL and detaches its connection context"
+        );
         let sql_path = PathBuf::from(&state).join("saved-query.sql");
         h.edit_sql(cx, "SELECT 10")?;
         h.update(cx, |view, window, cx| {
@@ -534,25 +691,35 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         )?;
         h.update(cx, |_, window, cx| window.close_dialog(cx))?;
         println!("PASS pending SQL saves, close protection and external-file conflict dialog");
-        let starting_revision = h.update(cx, |view, _, _| {
-            view.active_tab().unwrap().persisted_revision
-        })?;
+        h.wait(cx, "previous recovery settled", |view, _| !view.recovery_busy && view.active_tab().is_some_and(|tab| tab.persisted_revision == tab.recovery_revision && tab.checkpoint_pending_since.is_none())).await?;
+        let draft_id = h.update(cx, |view, _, _| view.active_tab().unwrap().draft_id.clone())?;
+        let marker = format!("continuous_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
         let started = Instant::now();
+        let mut last_input = started;
+        let mut max_input_gap = Duration::ZERO;
         let mut input_count = 0;
-        while started.elapsed() < Duration::from_millis(6500) {
+        let mut disk_checkpoint = None;
+        let mut request_observed = None;
+        let mut max_pending_age = Duration::ZERO;
+        while started.elapsed() < Duration::from_secs(15) && disk_checkpoint.is_none() {
             input_count += 1;
-            h.edit_sql(cx, &format!("SELECT {input_count} AS continuous_typing"))?;
-            cx.background_executor()
-                .timer(Duration::from_millis(200))
-                .await;
+            max_input_gap = max_input_gap.max(last_input.elapsed());
+            h.edit_sql(cx, &format!("SELECT {input_count} AS {marker}"))?;
+            last_input = Instant::now();
+            let (busy, age) = h.update(cx, |view, _, _| (view.recovery_busy, view.active_tab().unwrap().checkpoint_pending_since.map(|at| at.elapsed())))?;
+            if busy { request_observed.get_or_insert(started.elapsed()); }
+            if let Some(age) = age { max_pending_age = max_pending_age.max(age); }
+            let drafts = cx.background_spawn(async { Store::open_default()?.drafts() }).await.map_err(|e| e.to_string())?;
+            if drafts.iter().any(|draft| draft.tab_id == draft_id && draft.sql.contains(&marker)) {
+                disk_checkpoint = Some(started.elapsed());
+            }
+            cx.background_executor().timer(Duration::from_millis(200)).await;
         }
-        require(
-            h.update(cx, |view, _, _| {
-                view.active_tab().unwrap().persisted_revision > starting_revision
-            })?,
-            "Continuous input starved recovery beyond the maximum checkpoint age",
-        )?;
-        println!("PASS continuous input checkpoints before any one-second idle period");
+        println!("MEASURE continuous checkpoint: disk={disk_checkpoint:?}, request_observed={request_observed:?}, max_input_gap={max_input_gap:?}, max_pending_age={max_pending_age:?}, inputs={input_count}");
+        require(disk_checkpoint.is_some(), "No current-run continuous-input SQL checkpoint reached disk within the observation window")?;
+        require(max_input_gap < Duration::from_secs(1), "Host event-loop stalls introduced an idle interval; continuous-input acceptance is inconclusive")?;
+        require(max_pending_age < Duration::from_secs(6), "Responsive event loop exceeded the five-second recovery scheduling contract")?;
+        println!("PASS current-run continuous SQL reached disk before any one-second input idle interval");
         h.edit_sql(cx, RECOVERY_SQL)?;
         h.wait(cx, "recovery persisted", |view, _| {
             view.active_tab().is_some_and(|tab| {
@@ -597,7 +764,14 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             view.settings.is_some()
         })
         .await?;
-        h.update(cx, |view, window, cx| view.save_settings(window, cx))?;
+        h.update(cx, |view, window, cx| {
+            view.save_settings(window, cx);
+            view.toggle_theme(window, cx);
+            require(
+                view.preferences.theme == core::Theme::Light,
+                "Theme wrote an older preference snapshot while Settings was saving",
+            )
+        })??;
         h.wait(cx, "settings with disabled shortcuts", |view, _| {
             !view.storage_busy && view.settings.is_none()
         })
@@ -640,6 +814,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         )?;
         println!("PASS dark mode restored on another process launch");
     }
+    finish_phase(&h, &phase, cx)
+}
+
+fn finish_phase(h: &NativeHarness, phase: &str, cx: &mut AsyncApp) -> Result<(), String> {
     std::fs::write(
         PathBuf::from(std::env::var_os("DB_WORKBENCH_STATE_DIR").unwrap())
             .join(format!("{phase}.done")),
@@ -655,9 +833,30 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
 pub fn native_test_main() {
     let phase = std::env::args().skip_while(|arg| arg != "--phase").nth(1);
     if let Some(phase) = phase {
-        if phase == "flow" {
+        if phase == "postgres" {
+            prepare_postgres().expect("isolated loopback PostgreSQL fixtures");
+        }
+        if phase == "stability" {
+            prepare_stability().expect("isolated stability fixtures");
+        }
+        let background_stability = phase.starts_with("stability")
+            && std::env::var_os("DB_WORKBENCH_FIXTURE_FOREGROUND").is_none();
+        // This test models active typing even while its window is occluded. App Nap
+        // may otherwise suspend timers. Do not wake the display or prevent system sleep.
+        #[cfg(target_os = "macos")]
+        let activity = background_stability.then(|| {
+            use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+            let info = NSProcessInfo::processInfo();
+            let token = info.beginActivityWithOptions_reason(
+                NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+                &NSString::from_str("Measuring native SQL editor input and recovery"),
+            );
+            (info, token)
+        });
+        if phase == "flow" || phase == "storage-retry" {
             let prefs = Preferences {
                 recovery_enabled: true,
+                row_limit: 1000,
                 theme: core::Theme::Light,
                 ..Preferences::default()
             };
@@ -674,6 +873,7 @@ pub fn native_test_main() {
             .run(move |cx| {
                 eprintln!("STAGE application run callback");
                 gpui_kit::init(cx);
+                eprintln!("STAGE GPUI Kit initialized");
                 let bounds = Bounds {
                     origin: Point::default(),
                     size: size(px(1600.), px(1200.)),
@@ -681,9 +881,9 @@ pub fn native_test_main() {
                 let (handle, view) = gpui_kit::open_window(
                     WindowOptions {
                         show: true,
-                        focus: true,
+                        focus: !background_stability,
                         titlebar: Some(TitlebarOptions {
-                            title: Some("DB Workbench · automated SQLite fixtures".into()),
+                            title: Some("DB Workbench · automated database fixtures".into()),
                             ..Default::default()
                         }),
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -693,7 +893,9 @@ pub fn native_test_main() {
                     |window, cx| cx.new(|cx| Workbench::new(window, cx)),
                 )
                 .expect("native test window");
-                cx.activate(true);
+                if !background_stability {
+                    cx.activate(true);
+                }
                 eprintln!("STAGE native window created");
                 cx.spawn(async move |cx| {
                     match native_case(NativeHarness { handle, view }, phase, cx).await {
@@ -709,6 +911,11 @@ pub fn native_test_main() {
                 })
                 .detach();
             });
+        #[cfg(target_os = "macos")]
+        if let Some((info, token)) = activity {
+            // This is the token returned by this NSProcessInfo's beginActivity call.
+            unsafe { info.endActivity(&token) };
+        }
         if !succeeded.load(std::sync::atomic::Ordering::SeqCst) {
             std::process::exit(1);
         }
@@ -737,7 +944,7 @@ pub fn native_test_main() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&root).expect("isolated test directory");
-    for phase in ["flow", "restore", "verify-theme"] {
+    for phase in ["storage-retry", "flow", "restore", "verify-theme"] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--phase", phase])
             .env("DB_WORKBENCH_STATE_DIR", &root)

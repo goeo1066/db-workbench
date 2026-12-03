@@ -4,6 +4,12 @@ This log separates GPUI prototype evidence from actual JDBC integration and nati
 platform acceptance. Requirement IDs and test definitions are in the planning
 baseline. No synthetic grid proves database compatibility.
 
+## Native worksheet results
+
+Both Apple Silicon and Windows x64 ran the native editor, real SQLite driver, profile forms, cancellation and transaction controls, SQL save and conflict handling, recovery after abrupt exit, and theme restoration. Hangul tests exercise the editor text-input protocol. The physical Korean IME candidate window, screen readers and high-DPI display transitions have separate manual checks. [Two-platform native window run](https://github.com/goeo1066/db-workbench/actions/runs/46940825707)
+
+The expanded grid fixture uses 80 columns and returns 1,300 rows. At a 1,000-row limit the macOS window moved from the first viewport to row 900, column 71, selected cells and rows, and inspected a 12,000-character value. A separate local PostgreSQL 19 worksheet test performed verify-full authentication, retried an incorrect password from the keyboard, checked precise values, observed transaction locks across two server sessions, cancelled a query and reused the same worksheet. The sections below retain the trial history and its original scope.
+
 ## 2026-12-03 — GPUI toolchain gate, iteration 1
 
 ### 1. Goal and test review
@@ -195,3 +201,50 @@ These remain open acceptance checks, as do precise typing latency and memory lim
 passed after moving the included native helper under `tests/support` so Cargo does
 not mistake it for a standalone test crate. This result is scoped to the integration
 revision and must be rerun after later changes.
+
+### Hosted native run and Windows stack correction
+
+[GUI run 46935606611](https://github.com/goeo1066/db-workbench/actions/runs/46935606611)
+built the native integration executable on both macOS ARM64 and Windows x64 using
+immutable JDBC source, checksum-pinned Java/SQLite, and the reduced runtime modules.
+The macOS job passed the complete native suite. Windows compilation passed but its
+main thread overflowed the stack before the native window was created. This is an
+initialization failure, **not** evidence that hosted Windows lacks a usable GPU or
+desktop, and is not reported as successful GUI acceptance.
+
+The next correction gives all MSVC executables in db-gpui (production and test) an
+8 MiB stack reservation through a package build script. MSVC's x64 default reserve
+is 1 MiB; reserve and committed physical pages are distinct. The commit amount is
+left at the OS default. See [Microsoft /STACK documentation](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations?view=msvc-170).
+The hypothesis requires a new Windows native run; increasing the reservation alone
+is not acceptance evidence. Additional stage markers distinguish framework init
+from window construction. Local reduced-runtime tests also passed separate Test
+Connection session cleanup, independent-tab switching, active-profile deletion
+rejection and confirmed deletion while preserving SQL and removing stale context.
+
+The second [hosted run 46936834517](https://github.com/goeo1066/db-workbench/actions/runs/46936834517)
+passed macOS again. On Windows the 8 MiB reservation eliminated startup overflow:
+`native.log` in the Windows evidence artifact contains every scenario PASS and the
+final three-process suite marker. The job nevertheless failed because Python tried
+to print UTF-8 fixture output through its default Windows charmap encoding. This is
+a CI-reporting failure after successful native execution, not a green workflow.
+The wrapper now explicitly configures UTF-8 output and erases cached evidence before
+preparation so a previous PASS cannot survive an early failure. A fresh run is
+required to verify the workflow exit status.
+
+A further regression covers the configured Cmd+Enter/Ctrl+Enter chord through native
+GPUI keydown/up dispatch (instead of directly dispatching ExecuteQuery). Theme writes
+are serialized with Settings: an old full Preferences snapshot must not overwrite a
+new recovery policy. This protects more than the visible color setting.
+
+### T-23 — virtual grid and delivered-value coverage
+
+The staged plan in 01→02→03 adds a real SQLite fixture with 80 columns and 1,300 rows, a 1,000-row UI limit, focus traversal, keyboard and scroll dispatch, NULL/empty/long values, and a readonly inspector. Local native execution observed visible ranges `rows 0..17, columns 0..9` becoming `rows 900..917, columns 64..74` with selected cell `(901, 71)`. The cap closed the cursor and rejected additional fetch. Normal mouse dispatch selected the long-value cell and row header; the focused readonly inspector retained all 12,000 delivered characters after an edit attempt. This verifies the display model and native event path, not pixel contrast or physical input latency.
+
+Clipboard cell/row assertions and own-process window captures are restricted to genuine GitHub-hosted runner environment markers. Local runs print `NOT_RUN` and neither read nor write the user clipboard or capture the desktop. Captures are test-only subprocess helpers: they identify exactly one visible window belonging to the native fixture PID; no desktop/other-process fallback exists. Light/dark PNGs, when available, are `CAPTURED_UNREVIEWED` until visually inspected; permission/GPU/window-server failures are recorded as `UNAVAILABLE` independently from functional test results.
+
+### Independent SQL-loss review
+
+Two real SQLite native regressions were reproduced before fixes. First, choosing SQL discard then cancelling the pending-transaction close removed the saved recovery checkpoint while the dirty tab remained open. Moving draft deletion to actual tab removal made the complete three-process suite pass. Second, SQL typed after an asynchronous rollback-close request was removed by the eventual Closed event. The close request now records the editor revision and keeps the dirty disconnected tab if subsequent edits occurred. These are production data-preservation defects, not additional feature requests. Clipboard row-copy fixture expectations also now distinguish NULL (`\\N`) from quoted empty TSV text (`""`); hosted results are tracked separately.
+
+After correcting the fixture to use the normal `ElementInputHandler.replace_text_in_range` Change path, the asynchronous-close regression failed before the revision guard and passed afterward. The complete local native suite passed both preservation regressions. The current-run continuous-input disk check observed request activity at 5.163 s and persisted SQL at 5.427 s, with a maximum input gap of 269 ms (24 inputs). It reads a unique run marker from SQLite, so an old checkpoint or a delayed UI `persisted_revision` notification cannot produce a false result. A host event-loop gap of one second makes this continuous-input test explicitly inconclusive; it does not silently count an idle-triggered checkpoint as the five-second guarantee.

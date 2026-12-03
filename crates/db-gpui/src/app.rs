@@ -59,6 +59,7 @@ pub struct QueryTab {
     has_result: bool,
     close_when_idle: bool,
     close_after_disconnect: bool,
+    close_revision: Option<u64>,
     catalogs: Vec<String>,
     selected_catalog: Option<String>,
     schemas: Vec<String>,
@@ -101,6 +102,7 @@ pub struct Workbench {
     status_error: bool,
     storage_busy: bool,
     recovery_busy: bool,
+    recovery_retry_at: Option<Instant>,
     recovery_session: Option<core::RecoverySession>,
     draft_deletions: Vec<String>,
     test_worker: Option<ConnectionWorker>,
@@ -144,6 +146,7 @@ impl Workbench {
             status_error: false,
             storage_busy: true,
             recovery_busy: false,
+            recovery_retry_at: None,
             recovery_session: None,
             draft_deletions: vec![],
             test_worker: None,
@@ -217,6 +220,7 @@ impl Workbench {
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("sql")
+                .soft_wrap(false)
                 .line_number(true)
                 .searchable(true)
                 .default_value(INITIAL_SQL)
@@ -292,6 +296,7 @@ impl Workbench {
             has_result: false,
             close_when_idle: false,
             close_after_disconnect: false,
+            close_revision: None,
             catalogs: vec![],
             selected_catalog: None,
             schemas: vec![],
@@ -495,7 +500,8 @@ impl Workbench {
             return;
         };
         if self.tabs.iter().any(|tab| {
-            tab.worker.is_some() && tab.profile.as_ref().is_some_and(|p| p.id == profile.id)
+            (tab.worker.is_some() || tab.busy)
+                && tab.profile.as_ref().is_some_and(|p| p.id == profile.id)
         }) {
             self.message(
                 "Disconnect tabs using this connection before deleting it.",
@@ -533,6 +539,12 @@ impl Workbench {
                 this.storage_busy = false;
                 match result { Ok(remaining) => {
                     this.profiles.retain(|profile| profile.id != id); this.selected_profile = this.profiles.first().map(|p| p.id.clone());
+                    for tab in &mut this.tabs {
+                        if tab.profile.as_ref().is_some_and(|profile| profile.id == id) {
+                            tab.profile = None;
+                            tab.status = "Connection removed · SQL is preserved. Choose a connection before executing.".into();
+                        }
+                    }
                     this.message(if remaining == 0 { "Connection deleted" } else { "Profile deleted; OS credential deletion remains pending. Retry cleanup in settings." }, remaining > 0, cx);
                 }, Err(error) => this.message(error.to_string(), true, cx) }
             });
@@ -562,17 +574,26 @@ impl Workbench {
         });
         let weak = cx.entity().downgrade();
         let title = format!("Connect to {}", profile.name);
-        window.open_dialog(cx, move |dialog, _, _| {
-            let weak = weak.clone(); let password = password.clone(); let profile = profile.clone();
-            dialog.title(title.clone()).child(div().v_flex().gap_3().child("Each SQL tab uses its own session. Credentials stay out of profiles and logs.").child(Input::new(&password)))
-                .footer({
-                    let weak = weak.clone(); let password = password.clone(); let profile = profile.clone();
-                    div().flex().justify_end().gap_2().children(vec![Button::new("connect-cancel").label("Cancel").on_click(|_, window, cx| window.close_dialog(cx)), Button::new("connect-confirm").primary().label("Connect").on_click(move |_, window, cx| {
-                        let credentials = Credentials::new(password.read(cx).value().to_string());
-                        password.update(cx, |state, cx| state.set_value("", window, cx));
-                        window.close_dialog(cx);
-                        let _ = weak.update(cx, |this, cx| this.prepare_connection(id, profile.clone(), credentials, false, cx));
-                    })])
+        let initial_focus = std::cell::Cell::new(true);
+        window.open_alert_dialog(cx, move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                password.focus_handle(cx).focus(window, cx);
+            }
+            let weak = weak.clone();
+            let password = password.clone();
+            let profile = profile.clone();
+            dialog
+                .title(title.clone())
+                .child(Input::new(&password).aria_label("Database password"))
+                .show_cancel(true)
+                .ok_text("Connect")
+                .on_ok(move |_, window, cx| {
+                    let credentials = Credentials::new(password.read(cx).value().to_string());
+                    password.update(cx, |state, cx| state.set_value("", window, cx));
+                    let _ = weak.update(cx, |this, cx| {
+                        this.prepare_connection(id, profile.clone(), credentials, false, cx)
+                    });
+                    true
                 })
         });
     }
@@ -957,7 +978,10 @@ impl Workbench {
     }
 
     fn poll_recovery(&mut self, cx: &mut Context<Self>) {
-        if self.recovery_busy || self.recovery_session.is_none() {
+        if self.recovery_busy
+            || self.recovery_session.is_none()
+            || self.recovery_retry_at.is_some_and(|at| Instant::now() < at)
+        {
             return;
         }
         let deletions = std::mem::take(&mut self.draft_deletions);
@@ -996,22 +1020,45 @@ impl Workbench {
         self.recovery_busy = true;
         cx.spawn(async move |this, cx| {
             let revision = pending.as_ref().map(|(id, revision, _)| (*id, *revision));
-            let result = cx.background_spawn(async move {
-                let store = Store::open_default()?;
-                for id in deletions { store.delete_draft(&id)?; }
-                if let Some((_, _, draft)) = pending { store.save_draft(&draft)?; }
-                Ok::<_, core::CoreError>(())
+            let (result, pending_deletions) = cx.background_spawn(async move {
+                let mut completed = 0;
+                let result = (|| {
+                    let store = Store::open_default()?;
+                    for id in &deletions {
+                        store.delete_draft(id)?;
+                        completed += 1;
+                    }
+                    if let Some((_, _, draft)) = pending {
+                        store.save_draft(&draft)?;
+                    }
+                    Ok::<_, core::CoreError>(())
+                })();
+                (result, deletions.into_iter().skip(completed).collect::<Vec<_>>())
             }).await;
             let _ = this.update(cx, |this, cx| {
                 this.recovery_busy = false;
+                this.draft_deletions.extend(pending_deletions);
+                let retry = matches!(result, Err(core::CoreError::Storage(_)));
+                this.recovery_retry_at = retry.then(|| Instant::now() + Duration::from_secs(5));
                 if let Some((id, revision)) = revision && let Some(tab) = this.tab_mut(id) {
-                    // Failed writes are retried after the next edit, avoiding a tight failure loop.
-                    tab.attempted_revision = revision;
+                    if !retry {
+                        tab.attempted_revision = revision;
+                    }
                     tab.recovery_failed = result.is_err();
-                    tab.checkpoint_pending_since = (tab.recovery_revision != revision).then(Instant::now);
-                    if result.is_ok() { tab.persisted_revision = revision; }
+                    if result.is_ok() {
+                        tab.persisted_revision = revision;
+                        tab.checkpoint_pending_since = (tab.recovery_revision != revision).then(Instant::now);
+                    }
                 }
-                if let Err(error) = result { this.message(format!("Recovery write failed: {error}. Save SQL explicitly; your tab remains open."), true, cx); }
+                if let Err(error) = result {
+                    this.quitting = false;
+                    let message = if retry {
+                        format!("Local recovery update failed. Retrying in five seconds. Existing drafts may remain on disk. {error}")
+                    } else {
+                        format!("Recovery write failed. Save this SQL to a file. {error}")
+                    };
+                    this.message(message, true, cx);
+                }
                 cx.notify();
             });
         }).detach();
@@ -1205,6 +1252,15 @@ impl Workbench {
                 _ => {}
             }
         }
+        for tab in &mut self.tabs {
+            if tab.close_after_disconnect && tab.close_revision != Some(tab.recovery_revision) {
+                tab.close_after_disconnect = false;
+                tab.close_revision = None;
+                tab.status = "New SQL edits preserved; this tab stays open".into();
+                self.quitting = false;
+                changed = true;
+            }
+        }
         let closed: Vec<u64> = self
             .tabs
             .iter()
@@ -1213,6 +1269,11 @@ impl Workbench {
             .collect();
         let continue_quit = !closed.is_empty() && self.quitting;
         for id in closed {
+            if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)
+                && !tab.draft_id.is_empty()
+            {
+                self.draft_deletions.push(tab.draft_id.clone());
+            }
             self.tabs.retain(|tab| tab.id != id);
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
             changed = true;
@@ -1469,7 +1530,10 @@ impl Workbench {
         if action.as_any().is::<EditConnection>() {
             return self.selected_profile.is_some() && !self.storage_busy;
         }
-        if action.as_any().is::<CloseQuery>() || action.as_any().is::<SaveQuery>() {
+        if action.as_any().is::<CloseQuery>()
+            || action.as_any().is::<SaveQuery>()
+            || action.as_any().is::<SaveQueryAs>()
+        {
             return tab.is_some();
         }
         true
@@ -1532,8 +1596,12 @@ impl Workbench {
         cx.spawn_in(window, async move |this, cx| {
             let text = cx.background_spawn(async move { core::value_text(&value) }).await;
             let _ = this.update_in(cx, |_, window, cx| {
-                let editor = cx.new(|cx| EditorState::new(window, cx).default_value(text).searchable(true));
-                window.open_dialog(cx, move |dialog, _, _| dialog.title(title.clone()).w(px(760.)).child(div().v_flex().gap_3().child(div().text_sm().child("Read-only delivered value. The worker rejects cells over its configured limit; no hidden server fetch occurs." )).child(Editor::new(&editor).readonly(true).h(px(400.)).aria_label("Read-only full cell value"))));
+                let editor = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false).default_value(text).searchable(true));
+                let initial_focus = std::cell::Cell::new(true);
+                window.open_dialog(cx, move |dialog, window, cx| {
+                    if initial_focus.replace(false) { editor.focus_handle(cx).focus(window, cx); }
+                    dialog.title(title.clone()).w(px(760.)).child(div().v_flex().gap_3().child(div().text_sm().child("Read-only delivered value. The worker rejects cells over its configured limit; no hidden server fetch occurs." )).child(Editor::new(&editor).readonly(true).h(px(400.)).aria_label("Read-only full cell value")))
+                });
             });
         }).detach();
     }
@@ -1725,12 +1793,13 @@ impl Workbench {
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
             return;
         };
-        if !tab.draft_id.is_empty() {
-            self.draft_deletions.push(tab.draft_id.clone());
-        }
         if tab.worker.is_none() && !tab.busy {
+            if !tab.draft_id.is_empty() {
+                self.draft_deletions.push(tab.draft_id.clone());
+            }
             self.tabs.retain(|tab| tab.id != id);
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
+            self.focus_query(window, cx);
             self.continue_quit(window, cx);
             cx.notify();
             return;
@@ -1787,6 +1856,7 @@ impl Workbench {
                 Ok(_) => {
                     tab.busy = true;
                     tab.close_after_disconnect = close_tab;
+                    tab.close_revision = close_tab.then_some(tab.recovery_revision);
                     tab.status = "Disconnecting…".into();
                 }
                 Err(error) => {
@@ -1825,6 +1895,7 @@ impl Workbench {
                     tab.busy = true;
                     tab.close_when_idle = true;
                     tab.close_after_disconnect = close_tab;
+                    tab.close_revision = close_tab.then_some(tab.recovery_revision);
                     tab.status = if commit {
                         "Committing…"
                     } else {
@@ -1873,6 +1944,23 @@ impl Workbench {
     }
 
     fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty()
+            && !self.draft_deletions.is_empty()
+            && self.recovery_retry_at.is_some()
+        {
+            let weak = cx.entity().downgrade();
+            window.open_alert_dialog(cx, move |dialog, _, _| {
+                let weak = weak.clone();
+                dialog.title("Recovery cleanup is pending")
+                    .child("A previously saved SQL draft may remain on disk. Keep the app open to retry cleanup, or quit with the existing draft.")
+                    .show_cancel(true).ok_text("Quit with existing draft")
+                    .on_ok(move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| { this.allow_window_close = true; cx.quit(); });
+                        true
+                    })
+            });
+            return;
+        }
         self.quitting = true;
         self.continue_quit(window, cx);
     }
@@ -2009,6 +2097,13 @@ impl Workbench {
     }
 
     fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Preferences are stored together. Serialize theme writes with Settings
+        // so an old snapshot cannot disable newly enabled SQL recovery.
+        if self.storage_busy {
+            return;
+        }
+        self.storage_busy = true;
+        cx.notify();
         let mode = if cx.theme().is_dark() {
             ThemeMode::Light
         } else {
@@ -2025,9 +2120,13 @@ impl Workbench {
             let result = cx
                 .background_spawn(async move { Store::open_default()?.save_preferences(&prefs) })
                 .await;
-            if let Err(error) = result {
-                let _ = this.update(cx, |this, cx| this.message(error.to_string(), true, cx));
-            }
+            let _ = this.update(cx, |this, cx| {
+                this.storage_busy = false;
+                if let Err(error) = result {
+                    this.message(error.to_string(), true, cx);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -2168,7 +2267,24 @@ impl Workbench {
                         .p_4()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child("Add a connection to get started."),
+                        .v_flex()
+                        .gap_3()
+                        .child(if self.profiles.is_empty() {
+                            "Add a connection to get started."
+                        } else {
+                            "No matching connections"
+                        })
+                        .when(self.profiles.is_empty(), |el| {
+                            el.child(
+                                Button::new("first-connection")
+                                    .primary()
+                                    .label("New connection")
+                                    .disabled(self.storage_busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_connection_form(false, window, cx)
+                                    })),
+                            )
+                        }),
                 )
             })
             .child(
@@ -2436,15 +2552,6 @@ impl Workbench {
                             )
                     })),
             )
-            .child(
-                div()
-                    .p_3()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Local workspace · No cloud sync"),
-            )
             .into_any_element()
     }
 
@@ -2706,7 +2813,7 @@ impl Workbench {
                         .child(Button::new("inspect-cell").xsmall().ghost().label("Inspect cell").disabled(rows == 0).on_click(cx.listener(|this, _, window, cx| this.inspect_cell(window, cx))))
                         .child(Button::new("copy-result").xsmall().ghost().label("Copy selection").disabled(rows == 0).on_click(cx.listener(|this, _, _, cx| this.copy_result(cx))))
                         .child(Button::new("fetch-next").xsmall().label("Next page").disabled(!can_fetch).on_click(cx.listener(|this, _, _, cx| this.fetch_next(cx)))))
-                    .child(div().flex_1().min_h_0().when(has_result, |el| el.child(DataTable::new(&grid))).when(!has_result, |el| el.child(div().size_full().v_flex().gap_2().items_center().justify_center().text_color(cx.theme().muted_foreground).child(div().text_lg().child("Your query results appear here")).child(div().text_sm().child("Exact values · Bounded pages · Independent sessions")))))
+                    .child(div().flex_1().min_h_0().when(has_result, |el| el.child(DataTable::new(&grid))).when(!has_result, |el| el.child(div().size_full().v_flex().gap_2().items_center().justify_center().text_color(cx.theme().muted_foreground).child(div().text_lg().child("Your query results appear here")))))
                     .child(div().px_4().py_2().border_t_1().border_color(cx.theme().border).flex().items_center().justify_between().text_xs().text_color(cx.theme().muted_foreground)
                         .child(format!("{rows} rows loaded · {:.1} MiB{}", bytes as f64 / (1024. * 1024.), if limited { " · LIMIT REACHED" } else { "" }))
                         .child(format!("{:.2}s", elapsed.as_secs_f64())))))))
@@ -2758,6 +2865,9 @@ impl Render for Workbench {
             .on_action(
                 cx.listener(|this, _: &SaveQuery, window, cx| this.save_sql(false, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &SaveQueryAs, window, cx| {
+                this.save_sql_as(false, true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenQuery, window, cx| this.open_sql(window, cx)))
             .on_action(cx.listener(|this, _: &NewConnection, window, cx| {
                 this.open_connection_form(false, window, cx)
@@ -2824,12 +2934,6 @@ impl Render for Workbench {
                                 .child("D"),
                         )
                         .child(div().text_sm().font_semibold().child("DB Workbench"))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("SQL workspace"),
-                        )
                         .child(div().flex_1())
                         .child(
                             Button::new("find-action")
@@ -2995,12 +3099,17 @@ impl Render for Workbench {
                             })
                             .child(self.status.clone()),
                     )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .pl_4()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("JDBC · PostgreSQL"),
+                    .when_some(
+                        self.active_tab().and_then(|tab| tab.profile.as_ref()),
+                        |el, profile| {
+                            el.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .pl_4()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("{} · {:?}", profile.name, profile.dialect())),
+                            )
+                        },
                     ),
             )
     }

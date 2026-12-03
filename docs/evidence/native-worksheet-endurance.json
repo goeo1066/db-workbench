@@ -1,0 +1,78 @@
+{
+  "local_macos_arm64": {
+    "manifest": {
+      "source": "a40e2e97ebfbae8faa42b60a28a7b4e21d4131c2",
+      "host": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+      "architecture": "arm64",
+      "requested_seconds": 18000,
+      "executable_sha256": "8cd6c75e51fc917d9a83189668a5867c3be70e19be94a0dbe766c95c9d0b931c",
+      "worker_sha256": "d5a817600ebf400a9792d1cfd13048a3902cdfb2b15167644d3d06a1f3a2ce3f",
+      "driver_sha256": "f8dce420a6016278497f4f0560f65602b9db858de141b541cf91a4644ebe4639",
+      "java": "openjdk version \"17.0.21.1\" 2026-11-17"
+    },
+    "result": {
+      "elapsed_seconds": 18001,
+      "edits": 98013,
+      "queries": 895,
+      "additional_pages": 895,
+      "edits_during_db_work": 1250,
+      "handler_p50_us": 222,
+      "handler_p95_us": 520,
+      "handler_p99_us": 2195,
+      "handler_max_us": 264014,
+      "interval_p95_us": 184603,
+      "interval_max_us": 1311484,
+      "restart_exact_sql": "pass",
+      "resource_samples": 3557,
+      "app_max_rss_kib": 124112,
+      "workers_max_rss_kib": 252304,
+      "max_workers": 1
+    }
+  },
+  "hosted": {
+    "source": "0136634bc19be104b7c8547e26c836f6dab9905c",
+    "run": "https://github.com/goeo1066/db-workbench/actions/runs/46949983693",
+    "macos_arm64": {
+      "job_id": 143708198642,
+      "result": {
+        "elapsed_seconds": 14400,
+        "edits": 133523,
+        "queries": 718,
+        "additional_pages": 718,
+        "edits_during_db_work": 980,
+        "handler_p50_us": 393,
+        "handler_p95_us": 577,
+        "handler_p99_us": 875,
+        "handler_max_us": 21066,
+        "interval_p95_us": 160117,
+        "interval_max_us": 499257,
+        "restart_exact_sql": "pass",
+        "resource_samples": 2824,
+        "app_max_rss_kib": 106128,
+        "workers_max_rss_kib": 160912,
+        "max_workers": 1
+      }
+    },
+    "windows_x64": {
+      "job_id": 143708197909,
+      "result": {
+        "elapsed_seconds": 14401,
+        "edits": 225916,
+        "queries": 720,
+        "additional_pages": 720,
+        "edits_during_db_work": 2000,
+        "handler_p50_us": 281,
+        "handler_p95_us": 355,
+        "handler_p99_us": 426,
+        "handler_max_us": 2965,
+        "interval_p95_us": 63681,
+        "interval_max_us": 191191,
+        "restart_exact_sql": "pass",
+        "resource_samples": 2578,
+        "app_max_rss_kib": 81500,
+        "workers_max_rss_kib": 83888,
+        "max_workers": 1
+      }
+    }
+  }
+}

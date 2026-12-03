@@ -10,6 +10,8 @@ import plistlib
 import shutil
 import subprocess
 import struct
+import tomllib
+import zipfile
 from third_party import collect
 import sys
 
@@ -17,7 +19,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def hashes(root):
-    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file() and p.name != 'app-manifest.json'}
+    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file() and p != root / 'app-manifest.json'}
+
+
+def manifest_path(app):
+    return (app.parent if app.suffix == '.app' else app) / 'app-manifest.json'
+
+
+def archive_app(app, target):
+    output = app.parent / f'db-workbench-{target}.zip'
+    with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in [app, *sorted(app.rglob('*'))]:
+            archive.write(path, path.relative_to(app.parent))
+        if app.suffix == '.app':
+            archive.write(manifest_path(app), 'app-manifest.json')
+    return output
 
 
 def validate_binary(binary, target):
@@ -38,7 +54,15 @@ def validate_binary(binary, target):
             raise RuntimeError('Unsupported executable target')
 
 
-def package(binary, runtime_bundle, output, version='0.1.0-alpha.1'):
+def workspace_version():
+    with (ROOT / 'Cargo.toml').open('rb') as manifest:
+        return tomllib.load(manifest)['workspace']['package']['version']
+
+
+def package(binary, runtime_bundle, output, version=None):
+    version = version or workspace_version()
+    if version != workspace_version():
+        raise ValueError('Requested package version differs from Cargo workspace version')
     binary, runtime_bundle, output = (Path(x).resolve() for x in (binary, runtime_bundle, output))
     if output.exists(): raise RuntimeError('Output directory already exists; refusing to overwrite')
     if not binary.is_file(): raise RuntimeError('Build the native db-workbench binary first')
@@ -57,7 +81,8 @@ def package(binary, runtime_bundle, output, version='0.1.0-alpha.1'):
             resources = app / 'Contents' / 'Resources'
             executable.parent.mkdir(parents=True)
             shutil.copytree(runtime_bundle, resources)
-            plist = {'CFBundleName': 'DB Workbench', 'CFBundleDisplayName': 'DB Workbench', 'CFBundleIdentifier': 'com.goeo.db-workbench', 'CFBundleExecutable': 'db-workbench', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': version.split('-')[0], 'CFBundleVersion': version.split('-')[0], 'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True}
+            shutil.copy2(ROOT / 'assets' / 'app-icon.icns', resources / 'DBWorkbench.icns')
+            plist = {'CFBundleIconFile': 'DBWorkbench.icns', 'CFBundleName': 'DB Workbench', 'CFBundleDisplayName': 'DB Workbench', 'CFBundleIdentifier': 'com.goeo.db-workbench', 'CFBundleExecutable': 'db-workbench', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': version.split('-')[0], 'CFBundleVersion': version.split('-')[0], 'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True}
             with (app / 'Contents' / 'Info.plist').open('wb') as f: plistlib.dump(plist, f)
         else:
             app = output / 'DBWorkbench'
@@ -67,10 +92,21 @@ def package(binary, runtime_bundle, output, version='0.1.0-alpha.1'):
         shutil.copy2(binary, executable)
         shutil.copy2(ROOT / 'LICENSE', resources / 'licenses' / 'db-workbench-MIT.txt')
         collect(ROOT, resources / 'licenses' / 'rust-components', expected)
+        signing = 'unsigned developer artifact'
+        if app.suffix == '.app':
+            # A build user's private umask must not make installed program resources unreadable.
+            app.chmod(0o755)
+            for entry in app.rglob('*'):
+                if entry.is_symlink():
+                    continue
+                entry.chmod(0o755 if entry.is_dir() or entry.stat().st_mode & 0o111 else 0o644)
+            subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(app)], check=True)
+            subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
+            signing = 'ad hoc bundle signature; no Developer ID or notarization'
         # App additions are accounted for separately from the immutable runtime manifest.
         git = subprocess.run(['git','rev-parse','HEAD'], cwd=ROOT, capture_output=True, text=True)
-        manifest = {'schema_version': 1, 'product': 'DB Workbench', 'version': version, 'target': expected, 'source_commit': git.stdout.strip() if git.returncode == 0 else None, 'runtime_source_commit': runtime_manifest.get('source_commit'), 'executable': executable.relative_to(app).as_posix(), 'resources': resources.relative_to(app).as_posix(), 'signing': 'unsigned developer artifact', 'files_sha256': hashes(app)}
-        (app / 'app-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
+        manifest = {'schema_version': 2, 'product': 'DB Workbench', 'version': version, 'target': expected, 'source_commit': git.stdout.strip() if git.returncode == 0 else None, 'runtime_source_commit': runtime_manifest.get('source_commit'), 'executable': executable.relative_to(app).as_posix(), 'resources': resources.relative_to(app).as_posix(), 'signing': signing, 'files_sha256': hashes(app)}
+        manifest_path(app).write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
     except BaseException:
         shutil.rmtree(output)
         raise
@@ -82,6 +118,6 @@ if __name__ == '__main__':
     p.add_argument('--binary', type=Path, required=True)
     p.add_argument('--runtime-bundle', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--version', default='0.1.0-alpha.1')
+    p.add_argument('--version', help='Assert the version declared in Cargo.toml')
     a=p.parse_args()
     print(package(a.binary,a.runtime_bundle,a.output,a.version))

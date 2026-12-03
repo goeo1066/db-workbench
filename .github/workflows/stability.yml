@@ -1,0 +1,83 @@
+name: Sustained native worksheet verification
+on:
+  workflow_call:
+    inputs:
+      seconds:
+        type: string
+        default: '14400'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Duration of sustained native input and SQLite queries
+        required: true
+        default: '14400'
+permissions:
+  contents: read
+concurrency:
+  group: worksheet-stability-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  sustained:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 345
+    defaults:
+      run:
+        working-directory: db-workbench
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
+      DB_WORKBENCH_GUI_RELEASE: '1'
+      DB_WORKBENCH_FIXTURE_FOREGROUND: '1'
+      SOAK_SECONDS: ${{ inputs.seconds || '14400' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: db-workbench
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: goeo1066/jdbc-for-rust
+          ref: 3d1392a7cb98e174ba91c42267fedce4bdc77b9e
+          path: jdbc-for-rust
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare Rust, the reduced Java runtime and SQLite driver
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          python crates/db-gpui/tests/support/ci_native.py prepare
+      - name: Build the optimized native test application
+        run: python crates/db-gpui/tests/support/ci_native.py build
+      - name: Exercise the worksheet then verify a fresh-process recovery
+        shell: python
+        run: |
+          import json, os, pathlib, subprocess, sys
+          config = json.loads(pathlib.Path('target/gui-evidence/environment.json').read_text())
+          subprocess.run([sys.executable, 'scripts/soak_editor.py',
+              '--executable', config['executable'], '--java', config['DB_WORKBENCH_JAVA'],
+              '--worker', config['DB_WORKBENCH_WORKER'], '--driver', config['DB_WORKBENCH_TEST_SQLITE_JAR'],
+              '--output', 'target/worksheet-stability', '--seconds', os.environ['SOAK_SECONDS']], check=True)
+      - name: Retain timing, memory and recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: worksheet-stability-${{ matrix.target }}
+          path: |
+            db-workbench/target/worksheet-stability/*.json
+            db-workbench/target/worksheet-stability/*.csv
+            db-workbench/target/worksheet-stability/native.log
+            db-workbench/target/worksheet-stability/isolated-state/stability.tsv
+            db-workbench/target/worksheet-stability/isolated-state/timing.json
+            db-workbench/target/gui-evidence/build.stderr.log
+          if-no-files-found: warn
