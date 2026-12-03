@@ -471,8 +471,14 @@ async fn relocate_remembered_driver(h: &NativeHarness, cx: &mut AsyncApp) -> Res
     })
     .await?;
     let saved = verify_relocated_profile()?;
-    require(saved.credential_key() == original.credential_key(), "Driver relocation changed the existing credential identity")?;
-    require(saved.jdbc_url == original.jdbc_url, "Driver-only edit rewrote the JDBC URL")?;
+    require(
+        saved.credential_key() == original.credential_key(),
+        "Driver relocation changed the existing credential identity",
+    )?;
+    require(
+        saved.jdbc_url == original.jdbc_url,
+        "Driver-only edit rewrote the JDBC URL",
+    )?;
     automatic_remembered_connect(h, cx).await?;
     disconnected_fixture(h, cx).await?;
     println!(
