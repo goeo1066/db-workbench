@@ -234,6 +234,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     if phase == "stability" || phase == "stability-restore" {
         return stability_case(&h, cx, phase == "stability-restore").await;
     }
+    if phase == "multicaret-release-performance" {
+        multicaret_release_performance(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "multicaret-reference" {
         multicaret_reference(&h, cx).await?;
         return finish_phase(&h, &phase, cx);

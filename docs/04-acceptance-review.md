@@ -7,11 +7,13 @@
 | 목표 | 개발판에서 확인한 동작 | 시험 근거와 남은 범위 |
 |---|---|---|
 | IDE-TX | 새 세션의 첫 DML은 Manual로 시작한다. 독립 세션에서 Commit 전후의 가시성과 Rollback을 확인했다. | SQLite와 PostgreSQL 10.23·18.7·19.0 및 JDBC 실패 주입. [런타임 검증 기록](https://github.com/goeo1066/jdbc-for-rust/blob/develop/docs/WORKSHEET-VALIDATION.md) |
-| IDE-MC | 워크시트에서 입력·삭제·Undo/Redo·한글 조합 콜백·다중 선택 실행 차단을 확인했다. 강제 종료 뒤 완료된 체크포인트와 복원 원문이 일치했다. | macOS 네이티브 1만 줄 입력 측정과 백그라운드 조회 부하 시험. 실물 OS 한글 후보 창과 키 입력부터 화면 표시까지의 시간은 별도 검수 대상이다. [프로토콜·성능·복구 기록](MULTICARET-VALIDATION.md) |
-| IDE-CELL | 탐색기에서 실제 테이블을 열고 F2로 입력했다. Apply 후 다른 연결의 값이 유지되고 Commit 후 변경됐다. 충돌·제약 위반 시 미전송 초안과 앞선 SQL이 보존됐다. | SQLite와 PostgreSQL 10.23·19의 앱 워커, macOS 네이티브 입력, Oracle 26ai 복합 NUMBER 키·Unicode 원문 비교·정밀 소수·동시 변경. [셀 편집 실측](evidence/table-cell-local.json) · [Oracle 앱 워커 5개 시험](https://github.com/goeo1066/db-workbench/actions/runs/47087300215/job/144186694917) |
+| IDE-MC | 워크시트에서 입력·삭제·Undo/Redo·한글 조합 콜백·다중 선택 실행 차단을 확인했다. 강제 종료 뒤 완료된 체크포인트와 복원 원문이 일치했다. | 배포 최적화 설정으로 1만 줄·100커서·200회 입력에서 핸들러 p95는 Windows 8.138 ms, macOS 9.366 ms였다. 두 OS에서 매 입력 뒤 본문과 순서를 검증했다. 실물 한글 IME와 키 입력부터 화면 표시까지의 지연은 별도 검수 대상이다. [양 OS 배포 설정 측정](https://github.com/goeo1066/db-workbench/actions/runs/47090978197) · [프로토콜·성능·복구 기록](MULTICARET-VALIDATION.md) |
+| IDE-CELL | 탐색기에서 실제 테이블을 열고 F2로 입력했다. Apply 후 다른 연결의 값이 유지되고 Commit 후 변경됐다. 충돌·제약 위반 시 미전송 초안과 앞선 SQL이 보존됐다. | SQLite와 PostgreSQL 10.23·19의 앱 워커, Windows x64·macOS arm64 네이티브 입력, Oracle 26ai 복합 NUMBER 키·Unicode 원문 비교·정밀 소수·동시 변경. [셀 편집 실측](evidence/table-cell-local.json) · [Oracle 앱 워커 5개 시험](https://github.com/goeo1066/db-workbench/actions/runs/47087904345/job/144188793410) |
 | IDE-REF | Oracle의 OUT 커서와 함수 반환을 읽고, 커서별 페이지 이동과 닫기 중 호출이 한 번만 실행됐음을 확인했다. 앱의 확인 창과 그리드 조작은 네이티브 시험 드라이버로도 검증했다. | 실제 [Oracle 19c](https://github.com/goeo1066/jdbc-for-rust/actions/runs/47086567672) · [Oracle 26ai](https://github.com/goeo1066/jdbc-for-rust/actions/runs/47086567666). 두 실서버는 Linux, 워크시트 UI는 별도 시험 경로다. |
 
 통합 검수에서는 셀 편집 전후 CRLF·LF·탭·NULL을 그대로 보존하는지, 다른 SQL을 Commit 또는 Rollback한 뒤에도 미전송 셀 초안을 다시 편집하고 Apply할 수 있는지 확인했다. 수정 후 로컬 macOS 통합 시험에서 두 경로가 통과했다. Oracle의 표 이름에 포함된 밑줄과 숫자로 반환되는 메타데이터는 실제 26ai 시험을 통해 교정했다.
+
+설치 후보 `f1e55bf`는 두 OS에서 압축을 푼 실제 번들의 Java 런타임으로 워크시트·테이블 테스트를 통과했다. Windows x64 MSI 0.1.7의 설치, 공개 alpha.6에서의 업그레이드, 대화형 Finish 및 제거를 확인했다. 두 ZIP의 파일별 해시, 앱·런타임 원본 리비전과 MSI 설치 보고서 해시도 대조했다. [Windows 설치 검증](https://github.com/goeo1066/db-workbench/actions/runs/47087904208/job/144188794260) · [macOS 패키지 검증](https://github.com/goeo1066/db-workbench/actions/runs/47087904208/job/144188795000)
 
 이번 기획 검토에서는 [1단계 목표](01-goals-and-tests.md), [2단계 동작 및 시험](WORKSHEET-EDITING-PLAN.ko.md), [3단계 비교 및 범위 조정](03-reference-review.md)을 대조했다. 아래는 기존 알파의 검수 결과다.
 

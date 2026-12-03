@@ -1,0 +1,51 @@
+name: Release multicaret performance
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/feature/worksheet-release-performance']
+    paths:
+      - 'crates/db-gpui/tests/support/multicaret_soak.rs'
+      - 'crates/db-gpui/tests/support/native_driver.rs'
+      - 'scripts/check_multicaret_release.py'
+      - '.github/workflows/multicaret-release.yml'
+permissions:
+  contents: read
+concurrency:
+  group: multicaret-release-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  performance:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install release toolchain
+        shell: bash
+        run: rustup toolchain install 1.100.0 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: mc-release-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'vendor/gpui-base/PATCHES.md') }}
+      - name: Measure native release input and exact text
+        run: python scripts/check_multicaret_release.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multicaret-release-${{ runner.os }}
+          path: |
+            target/multicaret-release-evidence
+            target/gui-evidence/build.stderr.log
+          if-no-files-found: error
