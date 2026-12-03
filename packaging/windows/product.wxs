@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.ProductCode)" Name="DB Workbench" Manufacturer="goeo1066"
+           Language="1033" Version="$(var.MsiVersion)"
+           UpgradeCode="748E5751-4B27-4C84-9C92-D76D7AD52E40">
+    <Package InstallerVersion="500" InstallScope="perMachine" Compressed="yes"/>
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of DB Workbench is installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="WorkbenchIcon.ico" SourceFile="$(var.IconPath)"/>
+    <Property Id="ARPPRODUCTICON" Value="WorkbenchIcon.ico"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/goeo1066/db-workbench"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="DB Workbench"/>
+      </Directory>
+      <Directory Id="ProgramMenuFolder"/>
+    </Directory>
+    <Feature Id="Workbench" Title="DB Workbench" Level="1">
+      <ComponentGroupRef Id="Payload"/>
+    </Feature>
+  </Product>
+</Wix>

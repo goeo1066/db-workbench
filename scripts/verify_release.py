@@ -53,10 +53,34 @@ def verify(archives, tag, commit):
         raise ValueError('Both native release targets are required')
 
 
+def verify_installer(msi, report_path, tag, commit):
+    report = json.loads(report_path.read_text(encoding='utf-8'))
+    workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text())['workspace']
+    with msi.open('rb') as stream:
+        if stream.read(8) != bytes.fromhex('d0cf11e0a1b11ae1'):
+            raise ValueError('Unexpected Windows Installer file format')
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    expected = {
+        'sha256': digest, 'version': tag.removeprefix('v'), 'source_commit': commit,
+        'runtime_source_commit': workspace['dependencies']['jdbc-for-rust']['rev'],
+        'msi_product_version': workspace['metadata']['windows-installer']['product-version'],
+        'install': 'pass', 'upgrade': 'pass', 'uninstall': 'pass', 'payload_and_shortcut': 'pass',
+    }
+    if any(report.get(key) != value for key, value in expected.items()):
+        raise ValueError('Windows Installer differs from its native installation evidence')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tag', required=True)
     parser.add_argument('--commit', required=True)
+    parser.add_argument('--msi', type=Path)
+    parser.add_argument('--installer-report', type=Path)
     parser.add_argument('archives', type=Path, nargs='+')
     args = parser.parse_args()
     verify(args.archives, args.tag, args.commit)
+    if args.msi or args.installer_report:
+        if not args.msi or not args.installer_report:
+            parser.error('--msi and --installer-report must be supplied together')
+        verify_installer(args.msi, args.installer_report, args.tag, args.commit)

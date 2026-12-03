@@ -69,6 +69,21 @@ jobs:
           python crates/db-gpui/tests/support/ci_native.py build
       - name: Run native integration and package extracted application
         run: python ../jdbc-for-rust/scripts/ci_native.py --extra-command python scripts/verify_native.py --library-repo ../jdbc-for-rust
+      - name: Build Windows Installer from the verified portable payload
+        if: runner.os == 'Windows'
+        run: python scripts/windows_msi.py target/packages/windows-x86_64/DBWorkbench target/packages/windows-x86_64/db-workbench-windows-x86_64.msi
+      - name: Install, upgrade and uninstall on Windows
+        if: runner.os == 'Windows'
+        run: python scripts/verify_windows_msi.py target/packages/windows-x86_64/db-workbench-windows-x86_64.msi target/packages/windows-x86_64/DBWorkbench target/installer-evidence
+      - name: Upload Windows Installer and validation record
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-workbench-windows-installer
+          path: |
+            db-workbench/target/packages/windows-x86_64/db-workbench-windows-x86_64.msi
+            db-workbench/target/installer-evidence/installer.json
+          if-no-files-found: error
       - name: Upload layered verification evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -76,6 +91,7 @@ jobs:
           name: workbench-evidence-${{ matrix.target }}
           path: |
             db-workbench/target/platform-evidence
+            db-workbench/target/installer-evidence
             jdbc-for-rust/target/platform-evidence
             db-workbench/target/gui-evidence/result.json
             db-workbench/target/gui-evidence/native.log
