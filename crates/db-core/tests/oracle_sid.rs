@@ -249,3 +249,182 @@ fn worksheet_actor_pages_one_cursor_after_closing_its_sibling() {
         .unwrap();
     assert!(matches!(wait(&worker).kind, EventKind::Closed));
 }
+
+#[test]
+#[ignore = "requires disposable Oracle Free fixture; no user endpoints"]
+fn oracle_table_cell_actor_uses_exact_predicates_and_manual_commit() {
+    fn rows(result: QueryResult) -> Vec<Vec<Value>> {
+        let QueryResult::Rows { page, .. } = result else {
+            panic!("expected rows")
+        };
+        page.rows
+    }
+    fn command(worker: &ConnectionWorker, command: Command) -> EventKind {
+        worker.submit(command).unwrap();
+        wait(worker).kind
+    }
+    fn load(worker: &ConnectionWorker) -> (TableSchema, Vec<Vec<Value>>) {
+        match command(
+            worker,
+            Command::LoadTable {
+                identity: TableIdentity {
+                    catalog: None,
+                    schema: "C##JDBC_SID".into(),
+                    table: "WORKSHEET_CELL".into(),
+                },
+                options: Default::default(),
+            },
+        ) {
+            EventKind::TableLoaded { schema, result } => (schema, rows(result)),
+            EventKind::Failed(error) => panic!("load failed: {error}"),
+            _ => panic!("unexpected load event"),
+        }
+    }
+    fn apply(
+        worker: &ConnectionWorker,
+        schema: TableSchema,
+        original: &[Vec<Value>],
+        drafts: CellDrafts,
+    ) -> EventKind {
+        let updates = drafts.updates(&schema, original).unwrap();
+        let refresh = drafts.reread(&schema, original).unwrap();
+        command(
+            worker,
+            Command::ApplyTable {
+                schema,
+                updates,
+                refresh,
+                options: Default::default(),
+            },
+        )
+    }
+    let p = profile("FREEPDB1", false);
+    let mut observer = connect(&p).unwrap();
+    let worker = ConnectionWorker::connect(
+        runtime(),
+        p,
+        Credentials::new(std::env::var("ORACLE_SID_TEST_PASSWORD").unwrap()),
+    );
+    assert!(matches!(wait(&worker).kind, EventKind::Connected { .. }));
+    assert!(matches!(
+        command(&worker, Command::SetAutoCommit(false)),
+        EventKind::AutoCommitChanged
+    ));
+    let (schema, original) = load(&worker);
+    assert_eq!(schema.primary_key, vec![0, 1]);
+    assert!(
+        schema.readonly_reason.is_none(),
+        "{:?}",
+        schema.readonly_reason
+    );
+    let mut drafts = CellDrafts::default();
+    drafts
+        .stage(
+            &schema,
+            &original,
+            0,
+            2,
+            Value::Text("한글 ' exact 💾".into()),
+        )
+        .unwrap();
+    drafts
+        .stage(&schema, &original, 0, 3, Value::Decimal("10.23".into()))
+        .unwrap();
+    match apply(&worker, schema, &original, drafts) {
+        EventKind::TableApplied {
+            outcome: ApplyOutcome::Applied { rows: 1 },
+            refreshed: Ok(result),
+        } => {
+            let updated = rows(result);
+            assert_eq!(updated[0][2], Value::Text("한글 ' exact 💾".into()));
+            assert_eq!(updated[0][3], Value::Decimal("10.23".into()));
+        }
+        EventKind::Failed(error) => panic!("apply failed: {error}"),
+        _ => panic!("unexpected apply event"),
+    }
+    assert_eq!(
+        rows(
+            observer
+                .execute(
+                    "SELECT note FROM worksheet_cell WHERE a=1 AND b=1",
+                    &[],
+                    Default::default()
+                )
+                .unwrap()
+        )[0][0],
+        Value::Text("old".into())
+    );
+    assert!(matches!(
+        command(&worker, Command::Commit),
+        EventKind::Committed
+    ));
+    assert_eq!(
+        rows(
+            observer
+                .execute(
+                    "SELECT note FROM worksheet_cell WHERE a=1 AND b=1",
+                    &[],
+                    Default::default()
+                )
+                .unwrap()
+        )[0][0],
+        Value::Text("한글 ' exact 💾".into())
+    );
+    let (schema, original) = load(&worker);
+    observer
+        .execute(
+            "UPDATE worksheet_cell SET note='external' WHERE a=1 AND b=1",
+            &[],
+            Default::default(),
+        )
+        .unwrap();
+    let mut drafts = CellDrafts::default();
+    drafts
+        .stage(
+            &schema,
+            &original,
+            0,
+            2,
+            Value::Text("must not overwrite".into()),
+        )
+        .unwrap();
+    assert!(matches!(
+        apply(&worker, schema, &original, drafts),
+        EventKind::TableApplied {
+            outcome: ApplyOutcome::Conflict {
+                index: 0,
+                affected: Some(0)
+            },
+            refreshed: Ok(_)
+        }
+    ));
+    assert!(matches!(
+        command(&worker, Command::Rollback),
+        EventKind::RolledBack
+    ));
+    assert_eq!(
+        rows(
+            observer
+                .execute(
+                    "SELECT note FROM worksheet_cell WHERE a=1 AND b=1",
+                    &[],
+                    Default::default()
+                )
+                .unwrap()
+        )[0][0],
+        Value::Text("external".into())
+    );
+    assert!(matches!(
+        command(
+            &worker,
+            Command::Close {
+                policy: ClosePolicy::RollbackPending
+            }
+        ),
+        EventKind::Closed
+    ));
+    observer.close(ClosePolicy::RollbackPending).unwrap();
+    println!(
+        "Oracle table CELL composite NUMBER keys, Unicode exact predicate, decimal 10.23, Apply/Commit observer and conflict: pass"
+    );
+}
