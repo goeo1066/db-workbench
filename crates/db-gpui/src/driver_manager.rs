@@ -474,7 +474,13 @@ impl Workbench {
         div().id("driver-manager-scroll").size_full().overflow_y_scroll().p_6()
             .child(div().max_w(px(850.)).mx_auto().v_flex().gap_4()
                 .child(div().flex().items_center().justify_between().child(div().text_2xl().font_semibold().child("JDBC drivers"))
-                    .child(Button::new("close-driver-manager").ghost().label("Back").disabled(busy).on_click(cx.listener(|this, _, window, cx| { this.show_drivers = false; this.focus_query(window, cx); cx.notify(); }))))
+                    .child(Button::new("close-driver-manager").ghost().label("Back").disabled(busy).on_click(cx.listener(|this, _, window, cx| { this.show_drivers = false;
+                        if let Some(form) = &this.form {
+                            form.name.focus_handle(cx).focus(window, cx);
+                        } else {
+                            this.focus_query(window, cx);
+                        }
+                        cx.notify(); }))))
                 .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Install named local versions once, then choose them in any connection. No driver downloads or network access are required."))
                 .child(div().flex().gap_2()
                     .child(Button::new("new-driver").primary().label("Register driver").disabled(busy).on_click(cx.listener(|this, _, window, cx| this.edit_driver(None, window, cx))))
