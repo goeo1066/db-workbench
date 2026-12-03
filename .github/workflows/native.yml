@@ -96,16 +96,16 @@ jobs:
       - name: Install, upgrade and uninstall on Windows
         if: runner.os == 'Windows'
         run: python scripts/verify_windows_msi.py target/packages/windows-x86_64/db-workbench-windows-x86_64.msi target/packages/windows-x86_64/DBWorkbench target/installer-evidence
-      - name: Fetch the verified public alpha.5 upgrade baseline for newer MSI versions
+      - name: Fetch the verified public alpha.6 upgrade baseline for newer MSI versions
         if: runner.os == 'Windows'
-        run: python scripts/fetch_msi_upgrade_baseline.py target/upgrade-baseline/alpha5.msi
+        run: python scripts/fetch_msi_upgrade_baseline.py target/upgrade-baseline/alpha6.msi
       - name: Verify full interactive Windows setup and persistent Finish
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $previous = @()
-          if (Test-Path target/upgrade-baseline/alpha5.msi) {
-            $previous = @('--previous-msi', 'target/upgrade-baseline/alpha5.msi', '--previous-version', '0.1.0-alpha.5')
+          if (Test-Path target/upgrade-baseline/alpha6.msi) {
+            $previous = @('--previous-msi', 'target/upgrade-baseline/alpha6.msi', '--previous-version', '0.1.0-alpha.6')
           }
           python scripts/verify_windows_msi_interactive.py target/packages/windows-x86_64/db-workbench-windows-x86_64.msi target/packages/windows-x86_64/DBWorkbench target/installer-evidence/interactive @previous
       - name: Upload Windows Installer and validation record
