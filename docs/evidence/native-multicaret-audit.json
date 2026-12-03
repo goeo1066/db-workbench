@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-03",
+  "platform": "macOS ARM64",
+  "macos": "27.0.1",
+  "rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "product_revision": "2ca1800a9852be876512f76bc6ba7c6f2918e668",
+  "build": "dev, CARGO_PROFILE_DEV_DEBUG=0",
+  "reference": {
+    "reference_policy_off_p95_us": 2446,
+    "worksheet_policy_on_p95_us": 2457,
+    "ratio": 1.0044971381847916,
+    "samples_per_mode": 200,
+    "lines": 10000,
+    "reference": "same component with worksheet policy disabled, not historical binary"
+  },
+  "concurrent_input": {
+    "duration_s": 30,
+    "carets": 10,
+    "events": 607,
+    "events_during_db_work": 69,
+    "queries": 8,
+    "extra_pages": 8,
+    "handler_p95_us": 3774,
+    "disk_checkpoint_exact": true
+  },
+  "memory": {
+    "kill_signal": "SIGKILL",
+    "sample_count": 133,
+    "app_peak_rss_kib": 126896,
+    "jvm_peak_rss_kib": 104848,
+    "combined_peak_rss_kib": 231744,
+    "at_5s": {
+      "elapsed_s": 5.106,
+      "app_rss_kib": 125120,
+      "jvm_rss_kib": 64896
+    },
+    "before_kill": {
+      "elapsed_s": 31.876,
+      "app_rss_kib": 126896,
+      "jvm_rss_kib": 104848
+    }
+  },
+  "recovery": {
+    "external_kill_signal": "SIGKILL",
+    "exit_code": -9,
+    "completed_disk_checkpoint_exact": true,
+    "fresh_process_restore_exact": true,
+    "restored_disconnected": true,
+    "sql_bytes": 14749,
+    "sql_sha256": "041711e4e7a40eceb250c7cd6bd0af77730048bba928b15784b74f6a537822b2"
+  },
+  "not_measured": [
+    "historical unmodified binary baseline",
+    "physical OS IME/input-to-frame latency",
+    "Windows native workload",
+    "long-duration RSS slope"
+  ]
+}
