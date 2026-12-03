@@ -3519,15 +3519,16 @@ impl Drop for Workbench {
 
 #[cfg(test)]
 mod reconnect_profile_tests {
-    use super::*;
+    use super::{Profile, latest_registered_profile};
 
     #[test]
     fn reconnect_uses_saved_driver_paths_without_reassigning_another_profile() {
         let original = Profile::default();
         let mut saved = original.clone();
-        saved.driver_jars = vec![core::DriverJar {
+        saved.driver_jars = vec![db_core::DriverJar {
             path: "/fixture/new-driver.jar".into(),
             sha256: "fixture".into(),
+            credential_path: None,
         }];
         let unrelated = Profile::default();
         let current = latest_registered_profile(&original, &[unrelated.clone(), saved.clone()]);

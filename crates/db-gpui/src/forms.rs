@@ -418,7 +418,7 @@ impl SettingsForm {
 
 #[cfg(test)]
 mod connection_round_trip_tests {
-    use super::*;
+    use super::{Profile, basic_jdbc_url, update_tls_properties};
 
     #[test]
     fn unchanged_basic_fields_preserve_url_bytes() {
