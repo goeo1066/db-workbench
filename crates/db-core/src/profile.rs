@@ -23,6 +23,9 @@ pub enum SecretPolicy {
 pub struct DriverJar {
     pub path: PathBuf,
     pub sha256: String,
+    /// Original path used to derive an existing credential key. Never a file to load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_path: Option<PathBuf>,
 }
 impl DriverJar {
     pub fn register(path: impl AsRef<Path>) -> CoreResult<Self> {
@@ -65,6 +68,7 @@ impl DriverJar {
         Ok(Self {
             path,
             sha256: format!("{:x}", hash.finalize()),
+            credential_path: None,
         })
     }
     pub fn verify(&self) -> CoreResult<()> {
@@ -341,12 +345,39 @@ impl Profile {
             .cloned()
             .unwrap_or_else(|| "verify-full".into())
     }
+    pub(crate) fn same_credential_target(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.jdbc_url == other.jdbc_url
+            && self.username == other.username
+            && self.driver_class == other.driver_class
+            && self.public_properties == other.public_properties
+            && self
+                .driver_jars
+                .iter()
+                .map(|jar| &jar.sha256)
+                .eq(other.driver_jars.iter().map(|jar| &jar.sha256))
+    }
+
     pub fn credential_key(&self) -> String {
+        // Keep the exact pre-relocation serialization used by installed releases.
+        #[derive(Serialize)]
+        struct KeyJar<'a> {
+            path: &'a Path,
+            sha256: &'a str,
+        }
+        let jars: Vec<_> = self
+            .driver_jars
+            .iter()
+            .map(|jar| KeyJar {
+                path: jar.credential_path.as_deref().unwrap_or(&jar.path),
+                sha256: &jar.sha256,
+            })
+            .collect();
         let identity = (
             &self.jdbc_url,
             &self.username,
             &self.driver_class,
-            &self.driver_jars,
+            jars,
             &self.public_properties,
         );
         let bytes = serde_json::to_vec(&identity)
