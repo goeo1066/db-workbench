@@ -18,6 +18,7 @@ mod app {
     include!("support/recovery_retry.rs");
     include!("support/postgres.rs");
     include!("support/remembered.rs");
+    include!("support/driver_catalog.rs");
 
     include!("support/grid_driver.rs");
 }
