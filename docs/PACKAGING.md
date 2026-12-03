@@ -1,6 +1,6 @@
 # DB Workbench native packages
 
-The macOS developer preview uses an ad hoc bundle signature. The Windows portable executable has no publisher certificate. Neither package has a production signing identity. The evidence records separate results for package integrity, native worksheets and OS input.
+The macOS developer preview uses an ad hoc bundle signature. The Windows x64 MSI and portable executable have no publisher certificate. Neither package has a production signing identity. The evidence records separate results for package integrity, native worksheets and OS input.
 
 ## Layout and runtime discovery contract
 
@@ -64,7 +64,7 @@ Cargo and the native workflows pin the library to an immutable Git commit. Each 
 
 ## Distribution readiness
 
-macOS packages normalize application resource permissions for shared installation, seal the completed bundle ad hoc and run `codesign --verify --deep --strict` before and after ZIP extraction. The Mac ZIP includes a detached inventory beside the app. It covers the final executable, CodeResources and each bundled runtime file. Separately, general public distribution still requires a Developer ID identity, hardened-runtime review and Apple notarization. Windows publisher signing and installer upgrade/uninstall remain separate distribution checks.
+macOS packages normalize application resource permissions for shared installation, seal the completed bundle ad hoc and run `codesign --verify --deep --strict` before and after ZIP extraction. The Mac ZIP includes a detached inventory beside the app. It covers the final executable, CodeResources and each bundled runtime file. Separately, general public distribution still requires a Developer ID identity, hardened-runtime review and Apple notarization. The Windows job installs, upgrades and removes the MSI on a disposable runner, then records the installer hash and source revision. Windows publisher signing remains a separate distribution step.
 
 The [GPUI Kit packaging guide](https://gpui-kit.com/docs/packaging/) distinguishes executables, bundles, installers, and signing. Its native build advice informed this layout; application identity, runtime dependency files, and acceptance tests remain this project's responsibility.
 
@@ -92,3 +92,9 @@ contract differs from the current configurable `java -jar` process.
 ## Application artwork
 
 The original [application artwork](../assets/app-icon.png) shows a cyan database stack and an ivory SQL caret on a blue square. On macOS, run `python3 scripts/build_icons.py` to regenerate the multi-resolution ICNS and ICO files from this source. The macOS bundle identifies its ICNS in Info.plist. The Windows binary embeds the icon group as resource 101. Native package verification reads the bundled icon on macOS and queries the executable through the Windows Shell API on Windows.
+
+## Windows Installer
+
+The x64 MSI packages the same verified files as the portable ZIP and installs a Start menu shortcut. WiX 3.14 supplies `candle.exe` and `light.exe` on the Windows build host. After portable package verification, run `python scripts/windows_msi.py target/packages/windows-x86_64/DBWorkbench target/packages/windows-x86_64/db-workbench-windows-x86_64.msi`. Increment the numeric MSI ProductVersion in Cargo workspace metadata for each new installer release. Keep the UpgradeCode constant so Windows can replace an older installation. User profiles, worksheets and OS credentials live outside the MSI payload.
+
+This developer preview uses an unsigned MSI. Public publisher identification requires an Authenticode signing identity. A managed Windows installation may apply its own application-control policy. [Microsoft Windows Installer signing guidance](https://learn.microsoft.com/windows/win32/msi/authoring-a-fully-verified-signed-installation)

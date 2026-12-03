@@ -79,6 +79,7 @@ impl SessionControl for JdbcControl {
 }
 struct JdbcBackend {
     session: Session,
+    dialect: SqlDialect,
     result: Option<ResultId>,
 }
 impl JdbcBackend {
@@ -106,7 +107,8 @@ impl SessionBackend for JdbcBackend {
                 options,
             } => {
                 self.clear_result()?;
-                let result = self.session.execute(&sql, &parameters, options)?;
+                let forwarded = crate::worksheet_sql::without_terminator(&sql, self.dialect);
+                let result = self.session.execute(&forwarded, &parameters, options)?;
                 self.remember(&result);
                 EventKind::Executed(result)
             }
@@ -192,6 +194,7 @@ impl ConnectionWorker {
                 let (driver, options) = profile.connection_options(credentials.expose())?;
                 let session = Session::connect(runtime, driver, options)?;
                 Ok(Box::new(JdbcBackend {
+                    dialect: profile.dialect(),
                     session,
                     result: None,
                 }) as Box<dyn SessionBackend>)

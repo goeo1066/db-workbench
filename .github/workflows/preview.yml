@@ -45,15 +45,17 @@ jobs:
             test "${#bundles[@]}" -eq 1
             cp "${bundles[0]}" release/
           done
+          gh run download "$NATIVE_RUN" -n db-workbench-windows-installer -D downloads/installer
+          cp downloads/installer/packages/windows-x86_64/db-workbench-windows-x86_64.msi release/
           cd release
           test "$(find . -name '*.zip' | wc -l)" -eq 2
-          sha256sum *.zip > SHA256SUMS
+          sha256sum *.zip *.msi > SHA256SUMS
       - name: Match the product versions and source revisions to this tag
         shell: bash
-        run: python3 scripts/verify_release.py --tag "$RELEASE_TAG" --commit "$(git rev-parse HEAD)" release/*.zip
+        run: python3 scripts/verify_release.py --tag "$RELEASE_TAG" --commit "$(git rev-parse HEAD)" --msi release/db-workbench-windows-x86_64.msi --installer-report downloads/installer/installer-evidence/installer.json release/*.zip
       - name: Publish prerelease and checksums
         shell: bash
         run: |
           set -euo pipefail
-          printf '%s\n\n%s\n\n%s\n' 'Developer preview for Apple Silicon macOS and x64 Windows. The Mac bundle is ad hoc sealed and has no Developer ID or notarization. The Windows binary has no publisher signature.' "The packages were built and tested from this tag's source in https://github.com/$GH_REPO/actions/runs/$NATIVE_RUN." 'See the repository validation reports for database compatibility and remaining manual checks.' > notes.md
-          gh release create "$RELEASE_TAG" release/*.zip release/SHA256SUMS --verify-tag --prerelease --title "DB Workbench $RELEASE_TAG" --notes-file notes.md
+          printf '%s\n\n%s\n\n%s\n' 'Developer preview for Apple Silicon macOS and x64 Windows. The Mac bundle is ad hoc sealed and has no Developer ID or notarization. The x64 Windows Installer and portable ZIP contain the same application. The MSI and executable are unsigned.' "The packages were built and tested from this tag's source in https://github.com/$GH_REPO/actions/runs/$NATIVE_RUN." 'See the repository validation reports for database compatibility and remaining manual checks.' > notes.md
+          gh release create "$RELEASE_TAG" release/*.zip release/*.msi release/SHA256SUMS --verify-tag --prerelease --title "DB Workbench $RELEASE_TAG" --notes-file notes.md

@@ -365,15 +365,18 @@ impl Store {
         cache: &CredentialCache,
         secrets: &dyn SecretStore,
     ) -> CoreResult<Option<Credentials>> {
-        if profile.secret_policy != SecretPolicy::OsStore {
-            return cache.retrieve(profile, secrets);
+        if profile.secret_policy == SecretPolicy::Never {
+            return Ok(None);
         }
         let tx = rusqlite::Transaction::new_unchecked(
             &self.connection,
             rusqlite::TransactionBehavior::Immediate,
         )
         .map_err(storage)?;
-        if !registered_identity(&tx, profile)? || queued(&tx, &profile.credential_key())? {
+        if !registered_identity(&tx, profile)?
+            || (profile.secret_policy == SecretPolicy::OsStore
+                && queued(&tx, &profile.credential_key())?)
+        {
             return Ok(None);
         }
         cache.retrieve(profile, secrets)
@@ -386,10 +389,6 @@ impl Store {
         cache: &mut CredentialCache,
         secrets: &dyn SecretStore,
     ) -> CoreResult<()> {
-        cache.retain_profile(profile);
-        if profile.secret_policy != SecretPolicy::OsStore {
-            return cache.remember(profile, password, secrets);
-        }
         let tx = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -399,8 +398,9 @@ impl Store {
                 "Save this connection profile before storing its password".into(),
             ));
         }
+        cache.retain_profile(profile);
         let key = profile.credential_key();
-        if queued(&tx, &key)? {
+        if profile.secret_policy == SecretPolicy::OsStore && queued(&tx, &key)? {
             secrets.delete(&key)?;
             tx.execute(
                 "DELETE FROM secret_deletions WHERE credential_key=?1",

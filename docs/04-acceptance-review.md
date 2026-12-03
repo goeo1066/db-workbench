@@ -123,3 +123,13 @@
 - 목표와 시험. Workbench에서 생성한 SID `FREE`로 Oracle AI Database 26ai Free 23.26.4에 접속해 인스턴스 `FREE`, 컨테이너 `CDB$ROOT`, 조회값 1을 확인했다. 같은 계정과 리스너에서 서비스 이름 `FREEPDB1`은 해당 PDB에 접속했다. PDB 서비스 이름 또는 등록되지 않은 이름을 SID로 넣으면 리스너가 ORA-12505를 반환했다. 이 실서버 시험은 Linux x64, JDBC Thin TCP 환경에서 수행했다. [실행 로그](https://github.com/goeo1066/db-workbench/actions/runs/47016585314)
 - 상세 설계. DNS 호스트와 대괄호 IPv6 주소의 프로필 저장·재열기, 고급 URL 왕복, 서비스 이름과 SID의 자격 증명 분리, 기존 TCPS 서비스 보존을 회귀 시험에 포함했다. 두 데스크톱 OS의 네이티브 폼 및 패키지 실행 결과는 배포 항목에서 확인할 수 있다. [배포 기록](https://github.com/goeo1066/db-workbench/releases)
 - 참고 UX. 기본 연결에서 **Service name** 또는 **SID**를 고른 뒤 해당 이름을 입력한다. 암호화된 서비스 프로필을 열었을 때 TCPS 설정을 유지한다. [참고 근거](03-reference-review.md)
+
+## 비밀번호 입력과 워크시트 구분자 검수
+
+- 목표 대조. 연결 테스트의 성공·실패, 기본·고급 전환, DB 예시 선택, 프로필 저장 실패를 거친 뒤에도 열린 폼의 마스킹과 입력값을 비교한다. 테스트 자체가 비밀번호를 저장하지 않는지 확인한다. 명시적으로 저장하면 별도 앱 프로세스가 실제 OS 저장소로 재접속해 PostgreSQL에서 값을 조회해야 한다.
+- 설계 대조. 오프라인 상태의 프로필 저장, 오래된 비밀번호로 접속 실패 후 재입력, OS 저장소 읽기·쓰기 실패를 각각 검사한다. 일반 SQL에서는 끝 구분자만 제거한다. Oracle SID와 서비스 이름에서 인용된 세미콜론·바인딩·끝 주석을 함께 실행하고, 네이티브 편집기에서는 선택 실행 후 문서 전체가 원문과 같은지 검사한다. [데스크톱 시험](https://github.com/goeo1066/db-workbench/actions/workflows/native.yml) · [Oracle 시험](https://github.com/goeo1066/db-workbench/actions/workflows/oracle-sid.yml)
+- 참고 UX 대조. DB 비밀번호 입력창과 운영체제 접근 승인창은 서로 다른 시점에 나타날 수 있다. 테스트를 마친 뒤 같은 입력으로 저장할 수 있게 하고, 저장소 접근 실패 시 입력을 보존한 채 결과를 표시한다. [공식 참고 자료](03-reference-review.md)
+
+## Windows 설치 파일 검수
+
+Windows x64에서 실제 MSI로 새 설치, 시험용 이전 버전에서 업그레이드, 제거를 실행했다. 설치한 프로그램의 파일 해시와 시작 메뉴 바로가기를 검사하고, 설치 경로에서 앱 버전과 번들 Java 실행을 확인했다. 각 릴리스의 배포 작업은 해당 커밋에서 만든 MSI 해시와 설치 시험 결과가 일치해야 파일을 게시한다. [Windows 사전 설치 시험](https://github.com/goeo1066/db-workbench/actions/runs/47022829655) · [게시된 빌드](https://github.com/goeo1066/db-workbench/releases)
