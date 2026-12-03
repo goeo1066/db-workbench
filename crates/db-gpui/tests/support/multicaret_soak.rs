@@ -38,7 +38,8 @@ async fn multicaret_reference(h: &NativeHarness, cx: &mut AsyncApp) -> Result<()
                 }
             }
             require(
-                editor.read(cx).value().matches('x').count() == 55,
+                editor.read(cx).value().as_str()
+                    == format!("SELECT {};\n{}", "x".repeat(55), "SELECT 1;\n".repeat(9999)),
                 "single-caret reference input loss",
             )
         })??;
@@ -224,4 +225,102 @@ async fn multicaret_soak(
     // External controller kills this process, rather than using a graceful UI exit.
     std::future::pending::<()>().await;
     Ok(())
+}
+
+// Release-only handler latency, not end-to-end OS-input/frame latency.
+async fn multicaret_release_performance(
+    h: &NativeHarness,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    require(
+        !cfg!(debug_assertions),
+        "Run this phase with cargo --release",
+    )?;
+    let mut measurements = Vec::new();
+    let mut within_target = true;
+    for count in [1usize, 10, 100] {
+        let mut timings = Vec::<u64>::new();
+        for _trial in 0..4 {
+            let source = "SELECT 1;\n".repeat(10_000);
+            h.edit_sql(cx, &source)?;
+            h.update(cx, |view, window, cx| {
+                view.active_tab().unwrap().editor.update(cx, |editor, cx| {
+                    editor.set_selected_range(7..8, cx);
+                    for index in 1..count {
+                        let start = index * (10_000 / count) * 10 + 7;
+                        editor.add_selection(start..start + 1, cx);
+                    }
+                    editor.focus(window, cx);
+                });
+            })?;
+            h.handle
+                .update(cx, |_, window, cx| window.draw(cx).clear(cx))
+                .map_err(|error| error.to_string())?;
+            let mut inserted = String::new();
+            for index in 0..55 {
+                let fragment = ["a", "한", "🦀", "db", "Z"][index % 5];
+                inserted.push_str(fragment);
+                let mut expected = String::with_capacity(source.len() + inserted.len() * count);
+                for line in 0..10_000 {
+                    if line % (10_000 / count) == 0 {
+                        expected.push_str("SELECT ");
+                        expected.push_str(&inserted);
+                        expected.push_str(";\n");
+                    } else {
+                        expected.push_str("SELECT 1;\n");
+                    }
+                }
+                h.update(cx, |view, window, cx| -> Result<(), String> {
+                    let editor = view.active_tab().unwrap().editor.clone();
+                    let mut handler = ElementInputHandler::new(window.bounds(), editor.clone());
+                    let started = Instant::now();
+                    handler.replace_text_in_range(None, fragment, window, cx);
+                    let elapsed = started.elapsed().as_micros() as u64;
+                    if index >= 5 {
+                        timings.push(elapsed);
+                    }
+                    require(
+                        editor.read(cx).value().as_str() == expected,
+                        "release multicaret lost/reordered text",
+                    )?;
+                    require(
+                        editor.read(cx).selection_count() == count,
+                        "release multicaret lost a selection",
+                    )
+                })??;
+                // Let real input/change notifications and frame work run between events.
+                cx.background_executor()
+                    .timer(Duration::from_millis(8))
+                    .await;
+            }
+        }
+        timings.sort_unstable();
+        let p95 = percentile(&timings, 95);
+        within_target &= p95 <= 16000;
+        let record = format!(
+            "{{\"carets\":{count},\"lines\":10000,\"samples\":{},\"p50_us\":{},\"p95_us\":{p95},\"max_us\":{},\"target_p95_us\":16000,\"within_target\":{},\"exact_text_and_order\":true}}",
+            timings.len(),
+            percentile(&timings, 50),
+            timings.last().unwrap(),
+            p95 <= 16000,
+        );
+        println!("MEASURE IDE-MC release {record}");
+        measurements.push(record);
+    }
+    let result = format!(
+        "{{\"profile\":\"release\",\"os\":\"{}\",\"arch\":\"{}\",\"scope\":\"native handler; excludes OS IME and frame completion; exact body checked after every input\",\"measurements\":[{}]}}\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        measurements.join(","),
+    );
+    std::fs::write(
+        stability_directory()?.join("multicaret-release-performance.json"),
+        result,
+    )
+    .map_err(|error| error.to_string())?;
+    multicaret_reference(h, cx).await?;
+    require(
+        within_target,
+        "release multicaret handler p95 exceeds 16ms; evidence retained",
+    )
 }

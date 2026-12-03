@@ -22,7 +22,7 @@ jobs:
     with:
       seconds: '14400'
   native:
-    if: github.ref != 'refs/heads/codex/feature/hosted-stability'
+    if: github.ref != 'refs/heads/codex/feature/hosted-stability' && github.ref != 'refs/heads/codex/feature/worksheet-release-performance'
     strategy:
       fail-fast: false
       matrix:
