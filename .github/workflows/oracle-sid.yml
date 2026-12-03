@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: goeo1066/jdbc-for-rust
-          ref: e87fe773b17eb66535985d152b92e84a93e1e8b6
+          ref: cafcc917d55c9f04289731b46997a5df965ada5d
           path: jdbc-for-rust
       - uses: actions/setup-java@v4
         with:

@@ -75,7 +75,7 @@ impl JdbcBackend {
         )?;
         let mut schema =
             crate::table_schema_from_metadata(identity, self.dialect, tables, columns, keys)?;
-        if self.session.worksheet_capabilities()?.savepoints != Support::Supported {
+        if self.worksheet.savepoints != Support::Supported {
             schema.readonly_reason =
                 Some("This driver does not confirm savepoint support; table is read-only".into());
         }

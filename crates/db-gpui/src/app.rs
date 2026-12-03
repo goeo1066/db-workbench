@@ -1190,6 +1190,7 @@ impl Workbench {
                 command,
                 core::Command::Execute { .. }
                     | core::Command::CallOracle { .. }
+                    | core::Command::ApplyTable { .. }
                     | core::Command::SetAutoCommit(_)
             )
         {
@@ -1202,6 +1203,7 @@ impl Workbench {
             && matches!(
                 command,
                 core::Command::Execute { .. }
+                    | core::Command::CallOracle { .. }
                     | core::Command::LoadTable { .. }
                     | core::Command::ApplyTable { .. }
                     | core::Command::Metadata { .. }
@@ -1227,18 +1229,20 @@ impl Workbench {
             cx.notify();
             return false;
         }
-        if matches!(
+        let replaces_table = matches!(
             command,
-            core::Command::Execute { .. } | core::Command::Metadata { .. }
-        ) {
-            tab.table_data = None;
-            tab.grid.update(cx, |g, cx| {
-                g.delegate_mut().draft_values.clear();
-                g.refresh(cx);
-            });
-        }
+            core::Command::Execute { .. }
+                | core::Command::Metadata { .. }
+                | core::Command::CallOracle { .. }
+        );
         match worker.submit(command) {
             Ok(_) => {
+                if replaces_table && tab.table_data.take().is_some() {
+                    tab.grid.update(cx, |grid, cx| {
+                        grid.delegate_mut().draft_values.clear();
+                        grid.refresh(cx);
+                    });
+                }
                 tab.busy = true;
                 tab.cancelling = false;
                 tab.error = false;

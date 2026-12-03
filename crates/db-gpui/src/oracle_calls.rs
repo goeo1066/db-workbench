@@ -255,6 +255,12 @@ impl Workbench {
         {
             return;
         }
+        if tab.table_data.as_ref().is_some_and(|table| !table.drafts.is_empty()) {
+            tab.status = "Apply or discard the pending cell edits before opening a routine.".into();
+            tab.error = true;
+            cx.notify();
+            return;
+        }
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("SCHEMA.PACKAGE.ROUTINE"));
         let focus = name.focus_handle(cx);
         focus.focus(window, cx);
