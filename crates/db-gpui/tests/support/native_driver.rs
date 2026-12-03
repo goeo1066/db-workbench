@@ -234,6 +234,14 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     if phase == "stability" || phase == "stability-restore" {
         return stability_case(&h, cx, phase == "stability-restore").await;
     }
+    if phase == "multicaret-reference" {
+        multicaret_reference(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
+    if phase == "multicaret-soak" || phase == "multicaret-restore" {
+        multicaret_soak(&h, cx, phase == "multicaret-restore").await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "multicaret" {
         multicaret_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
@@ -960,7 +968,7 @@ pub fn native_test_main() {
         if phase == "postgres" {
             prepare_postgres().expect("isolated loopback PostgreSQL fixtures");
         }
-        if phase == "stability" {
+        if phase == "stability" || phase == "multicaret-soak" {
             prepare_stability().expect("isolated stability fixtures");
         }
         let background_stability = phase.starts_with("stability")

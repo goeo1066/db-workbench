@@ -15,6 +15,7 @@ mod app {
     include!("../src/app.rs");
     include!("support/native_driver.rs");
     include!("support/multicaret.rs");
+    include!("support/multicaret_soak.rs");
     include!("support/stability.rs");
     include!("support/recovery_retry.rs");
     include!("support/postgres.rs");
