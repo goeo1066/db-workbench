@@ -6,6 +6,8 @@ baseline. No synthetic grid proves database compatibility.
 
 ## Native worksheet results
 
+At the minimum supported window size of 900 × 640, the Apple Silicon runner recorded a 648 × 70 result viewport and displayed five of the 80 columns. Both native suites scrolled to distant cells, copied results through the system clipboard and restored saved SQL in a fresh process. The same run captured the worksheet in light and dark themes on each OS. [Minimum-size worksheet verification](https://github.com/goeo1066/db-workbench/actions/runs/47009862828)
+
 Both Apple Silicon and Windows x64 ran the native editor, real SQLite driver, profile forms, cancellation and transaction controls, SQL save and conflict handling, recovery after abrupt exit, and theme restoration. Hangul tests exercise the editor text-input protocol. The physical Korean IME candidate window, screen readers and high-DPI display transitions have separate manual checks. [Two-platform native window run](https://github.com/goeo1066/db-workbench/actions/runs/46940825707)
 
 The expanded grid fixture uses 80 columns and returns 1,300 rows. At a 1,000-row limit the macOS window moved from the first viewport to row 900, column 71, selected cells and rows, and inspected a 12,000-character value. A separate local PostgreSQL 19 worksheet test performed verify-full authentication, retried an incorrect password from the keyboard, checked precise values, observed transaction locks across two server sessions, cancelled a query and reused the same worksheet. The sections below retain the trial history and its original scope.
