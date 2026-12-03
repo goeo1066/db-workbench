@@ -281,10 +281,8 @@ impl Workbench {
             });
         match updates {
             Ok((updates, refresh)) => {
-                let schema = table.schema.clone();
                 self.submit_active(
                     core::Command::ApplyTable {
-                        schema,
                         updates,
                         refresh,
                         options: self.execute_options(),
@@ -416,8 +414,38 @@ impl Workbench {
             return false;
         }
         let weak = cx.entity().downgrade();
-        window.open_dialog(cx,move|dialog,_,_|{let weak=weak.clone();dialog.title("Unsent table edits").child("These cell drafts exist only in memory and have not been sent to the database. Discarding them does not commit or roll back this session's SQL.").footer(div().flex().gap_2().justify_end().child(Button::new("keep-cell-drafts").primary().label("Stay").on_click(|_,w,cx|w.close_dialog(cx))).child(Button::new("discard-cell-drafts-close").danger().label("Discard drafts and continue").on_click(move|_,w,cx|{w.close_dialog(cx);let _=weak.update(cx,|v,cx|{if let Some(tab)=v.tab_mut(id){if let Some(t)=tab.table_data.as_mut(){t.drafts.clear();}tab.grid.update(cx,|g,cx|{g.delegate_mut().draft_values.clear();g.refresh(cx);});}
-if close_tab{v.request_close_tab(id,w,cx);}else{v.disconnect_tab(id,false,w,cx);}});}))) });
+        window.open_dialog(cx, move |dialog, _, _| {
+            let weak = weak.clone();
+            let stay = Button::new("keep-cell-drafts")
+                .primary()
+                .label("Stay")
+                .on_click(|_, window, cx| window.close_dialog(cx));
+            let discard = Button::new("discard-cell-drafts-close")
+                .danger()
+                .label("Discard drafts and continue")
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = weak.update(cx, |view, cx| {
+                        if let Some(tab) = view.tab_mut(id) {
+                            if let Some(table) = tab.table_data.as_mut() {
+                                table.drafts.clear();
+                            }
+                            tab.grid.update(cx, |grid, cx| {
+                                grid.delegate_mut().draft_values.clear();
+                                grid.refresh(cx);
+                            });
+                        }
+                        if close_tab {
+                            view.request_close_tab(id, window, cx);
+                        } else {
+                            view.disconnect_tab(id, false, window, cx);
+                        }
+                    });
+                });
+            dialog.title("Unsent table edits")
+                .child("These cell drafts exist only in memory and have not been sent to the database. Discarding them does not commit or roll back this session's SQL.")
+                .footer(div().flex().gap_2().justify_end().child(stay).child(discard))
+        });
         self.quitting = false;
         true
     }
@@ -449,11 +477,31 @@ if close_tab{v.request_close_tab(id,w,cx);}else{v.disconnect_tab(id,false,w,cx);
                 }
             )
         });
-        div().px_3().py_2().flex().flex_wrap().gap_2().items_center().child(div().text_sm().child(caption))
-            .child(Button::new("table-edit-cell").small().label("Edit cell · F2").disabled(!can_edit).on_click(cx.listener(|v,_,w,cx|v.edit_selected_cell(w,cx))))
-            .child(Button::new("table-apply").small().primary().label(format!("Apply ({count})")).disabled(!can_edit||count==0).on_click(cx.listener(|v,_,_,cx|v.apply_table_drafts(cx))))
-            .child(Button::new("table-discard").small().label("Discard drafts").disabled(busy||count==0).on_click(cx.listener(|v,_,_,cx|v.discard_table_drafts(cx))))
-            .child(Button::new("table-refresh").small().label("Refresh table").disabled(busy||count>0).on_click(cx.listener(|v,_,_,cx|v.refresh_table_data(cx))))
-            .child(div().text_xs().child("Commit / Rollback includes other SQL in this session; unsent drafts are never implicitly applied.")).into_any_element()
+        let edit = Button::new("table-edit-cell")
+            .small()
+            .label("Edit cell · F2")
+            .disabled(!can_edit)
+            .on_click(cx.listener(|view, _, window, cx| view.edit_selected_cell(window, cx)));
+        let apply = Button::new("table-apply")
+            .small()
+            .primary()
+            .label(format!("Apply ({count})"))
+            .disabled(!can_edit || count == 0)
+            .on_click(cx.listener(|view, _, _, cx| view.apply_table_drafts(cx)));
+        let discard = Button::new("table-discard")
+            .small()
+            .label("Discard drafts")
+            .disabled(busy || count == 0)
+            .on_click(cx.listener(|view, _, _, cx| view.discard_table_drafts(cx)));
+        let refresh = Button::new("table-refresh")
+            .small()
+            .label("Refresh table")
+            .disabled(busy || count > 0)
+            .on_click(cx.listener(|view, _, _, cx| view.refresh_table_data(cx)));
+        div().px_3().py_2().flex().flex_wrap().gap_2().items_center()
+            .child(div().text_sm().child(caption))
+            .child(edit).child(apply).child(discard).child(refresh)
+            .child(div().text_xs().child("Commit / Rollback includes other SQL in this session; unsent drafts are never implicitly applied."))
+            .into_any_element()
     }
 }

@@ -1,0 +1,43 @@
+{
+  "base_commit": "e77dff5",
+  "platform": "macOS aarch64",
+  "runtime": "bundled Java 17 and worksheet JDBC worker",
+  "manual_mode": "asserted at Connected; no test-side SetAutoCommit",
+  "results": [
+    {
+      "fixture": "SQLite actor",
+      "status": "PASS",
+      "seconds": 1.6
+    },
+    {
+      "fixture": "PostgreSQL 19 actor",
+      "status": "PASS",
+      "seconds": 0.84
+    },
+    {
+      "fixture": "PostgreSQL 10.23 actor",
+      "status": "PASS",
+      "seconds": 0.81,
+      "server_build": "existing install-legacy-tls; initial OpenSSL build failed handshake before test"
+    },
+    {
+      "fixture": "native table-data UI",
+      "status": "PASS"
+    }
+  ],
+  "checks": [
+    "composite primary key",
+    "typed binds",
+    "atomic constraint rollback",
+    "same-cell optimistic conflict",
+    "earlier SQL preserved",
+    "independent observer before and after Commit",
+    "F2/Enter drafts",
+    "close guard"
+  ],
+  "ci": "verify_native.py runs both ignored actor tests with extracted package runtime and isolated TLS PostgreSQL; native suite includes table-data phase",
+  "not_measured": [
+    "Windows execution of these new assertions",
+    "Oracle app table-cell execution"
+  ]
+}
