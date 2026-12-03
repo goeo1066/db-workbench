@@ -887,6 +887,7 @@ pub fn native_test_main() {
                             ..TitleBar::title_bar_options()
                         }),
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        window_min_size: Some(size(px(900.), px(640.))),
                         ..TitleBar::window_options()
                     },
                     cx,
