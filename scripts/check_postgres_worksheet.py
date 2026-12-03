@@ -19,7 +19,7 @@ SUCCESS = "PASS native PostgreSQL verify-full"
 
 def run(runtime: Path, executable: Path | None, report: Path | None):
     env = dict(os.environ)
-    for name in ("JDBC_TEST_URL", "JDBC_TEST_USER", "JDBC_TEST_PASSWORD", "JDBC_TEST_DRIVER_JAR", "JDBC_TEST_SSLROOTCERT"):
+    for name in ("JDBC_TEST_URL", "JDBC_TEST_USER", "JDBC_TEST_PASSWORD", "JDBC_TEST_DRIVER_JAR", "JDBC_TEST_SQLITE_JAR", "JDBC_TEST_SSLROOTCERT"):
         if not env.get(name):
             raise ValueError(f"Missing fixture variable {name}")
     if not env["JDBC_TEST_URL"].startswith(("jdbc:postgresql://localhost:", "jdbc:postgresql://127.0.0.1:")):
