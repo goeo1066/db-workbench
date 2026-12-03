@@ -89,6 +89,18 @@ impl TableDelegate for ResultGrid {
             column
         }
     }
+    fn render_th(
+        &mut self,
+        column: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        div()
+            .w_full()
+            .truncate()
+            .text_color(cx.theme().foreground)
+            .child(self.column(column, cx).name)
+    }
     fn render_td(
         &mut self,
         row: usize,

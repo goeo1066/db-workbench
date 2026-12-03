@@ -201,3 +201,5 @@ SQL/세션 비동기 상태 정합성 재검토: DataGrip형 독립 편집·세�
 로컬 파일을 유지하는 워크시트와 별개로 복구 자료의 실제 쓰기·삭제 완료를 확인한다. T-21의 비정상 종료 복구 및 opt-in 보관 정책을 제품 설계의 저장소 잠금·닫기 경로에 대조했다.
 
 T-25 배포 검수에서 실행 파일의 링커 서명만으로는 리소스가 포함된 macOS 앱의 전체 서명이 유효하지 않음을 재현했다. 앱 단위 봉인, ZIP 인벤토리, Apple이 확인한 배포자·공증의 세 결과를 각각 검사한다. [Apple의 macOS 앱 열기 안내](https://support.apple.com/en-us/102445)
+
+단계1→2→3 화면 정합성 재검토: DataGrip의 실행/트랜잭션 액션 접근성, Postico의 간결한 연결 설명을 유지하도록 좁은 창 wrapping과 SQLite transport 명칭을 정정했다. GPUI Kit 공식 TitleBar::window_options 계약을 따라 native/custom 제목 표시줄 중복을 없애고 앱 종료 확인 정책과 정합성을 맞췄다.
