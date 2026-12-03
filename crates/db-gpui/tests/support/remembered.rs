@@ -393,7 +393,9 @@ fn verify_relocated_profile() -> Result<Profile, String> {
     let expected =
         core::DriverJar::register(relocated_driver_path()?).map_err(|e| e.to_string())?;
     require(
-        profile.driver_jars == vec![expected],
+        profile.driver_jars.len() == 1
+            && profile.driver_jars[0].path == expected.path
+            && profile.driver_jars[0].sha256 == expected.sha256,
         "Saved profile did not register the relocated canonical driver path/hash",
     )?;
     require(
@@ -468,7 +470,9 @@ async fn relocate_remembered_driver(h: &NativeHarness, cx: &mut AsyncApp) -> Res
         !view.storage_busy && view.form.is_none()
     })
     .await?;
-    verify_relocated_profile()?;
+    let saved = verify_relocated_profile()?;
+    require(saved.credential_key() == original.credential_key(), "Driver relocation changed the existing credential identity")?;
+    require(saved.jdbc_url == original.jdbc_url, "Driver-only edit rewrote the JDBC URL")?;
     automatic_remembered_connect(h, cx).await?;
     disconnected_fixture(h, cx).await?;
     println!(
