@@ -844,15 +844,15 @@ pub fn native_test_main() {
         // This test models active typing even while its window is occluded. App Nap
         // may otherwise suspend timers. Do not wake the display or prevent system sleep.
         #[cfg(target_os = "macos")]
-        let activity = background_stability.then(|| {
+        let (info, token) = {
             use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
             let info = NSProcessInfo::processInfo();
             let token = info.beginActivityWithOptions_reason(
                 NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
-                &NSString::from_str("Measuring native SQL editor input and recovery"),
+                &NSString::from_str("Native SQL worksheet acceptance"),
             );
             (info, token)
-        });
+        };
         if phase == "flow" || phase == "storage-retry" {
             let prefs = Preferences {
                 recovery_enabled: true,
@@ -884,10 +884,10 @@ pub fn native_test_main() {
                         focus: !background_stability,
                         titlebar: Some(TitlebarOptions {
                             title: Some("DB Workbench · automated database fixtures".into()),
-                            ..Default::default()
+                            ..TitleBar::title_bar_options()
                         }),
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        ..Default::default()
+                        ..TitleBar::window_options()
                     },
                     cx,
                     |window, cx| cx.new(|cx| Workbench::new(window, cx)),
@@ -912,7 +912,7 @@ pub fn native_test_main() {
                 .detach();
             });
         #[cfg(target_os = "macos")]
-        if let Some((info, token)) = activity {
+        {
             // This is the token returned by this NSProcessInfo's beginActivity call.
             unsafe { info.endActivity(&token) };
         }

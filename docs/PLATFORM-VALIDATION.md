@@ -1,6 +1,12 @@
 # DB Workbench platform validation
 
-Do not infer desktop support from a library test or workflow file. Track each layer independently.
+## Current developer preview
+
+The release workflow builds macOS ARM64 and Windows x64 archives and verifies their inventory, exact application version and bundled JDBC revision. The macOS app uses an ad hoc signature with strict verification after extraction. Developer ID, Apple notarization and a Windows publisher signature remain outstanding. Each public release links to the native jobs that produced its files. [Developer preview releases](https://github.com/goeo1066/db-workbench/releases)
+
+Both platforms exercised the real worksheet, driver JAR and result grid. Fresh processes recovered the recorded SQL after five hours on a local Mac and four hours each on hosted Mac and Windows runners. Physical Korean IME candidate selection and high-DPI display transitions still need manual testing. [Native UI results](UI-VALIDATION.md) · [Endurance evidence](STABILITY.md)
+
+## Earlier package baseline
 
 Package acceptance passed on both targets at client `e9d863b` with immutable JDBC
 `3d1392a7cb98e174ba91c42267fedce4bdc77b9e`:
@@ -21,8 +27,8 @@ macOS job143656027718 and Windows job143656027816 are both successful.
 | Clean host installation without Java | NOT RUN | NOT RUN |
 | Signing/notarization | NOT RUN | NOT RUN |
 
-UI evidence is maintained in [UI-VALIDATION.md](UI-VALIDATION.md). This package
-workflow does not launch the interactive GUI and must not be used as IME/GPU
+UI evidence is maintained in [UI-VALIDATION.md](UI-VALIDATION.md). This earlier package
+workflow did not launch the interactive GUI and must not be used as IME/GPU
 acceptance. The credential-store test was not merely listed as ignored: the
 workflow executes it separately and checks the actual result.
 
@@ -37,9 +43,9 @@ Before release, attach exact native runner URLs, source SHAs, package SHA-256, d
 
 A GPUI dependency trial found a toolchain mismatch: selected gpui-pre-macros0.3.15 uses `trim_prefix`, which failed under local Rust1.98.1. The native CI therefore pins Rust1.100.0. This is a concrete correction to the initial upstream documentation-based toolchain assumption; both native compile jobs above verified the corrected toolchain.
 
-## Verified JDBC input for downstream native CI
+## JDBC revision used in the earlier baseline
 
-The client native workflow pins library commit
+This baseline pinned library commit
 `3d1392a7cb98e174ba91c42267fedce4bdc77b9e`, which passed both native targets in
 [run46935225583](https://github.com/goeo1066/jdbc-for-rust/actions/runs/46935225583).
 Cargo's immutable git revision must match this workflow input before running the

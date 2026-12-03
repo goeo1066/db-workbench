@@ -351,3 +351,5 @@ T-21 기존 파일 저장은 동일 사용자 프로세스들 사이에서도 �
 로컬 저장소의 쓰기 실패를 사용자 입력 revision의 성공으로 처리하지 않는다. 열린 탭은 수정본을 유지하고 5초 뒤 새 체크포인트를 시도한다. 크기 제한과 같은 입력 검증 오류는 내용이 달라진 뒤 다시 시도한다. 삭제 대기 중인 탭 ID는 실제 삭제 성공 뒤에만 지운다. 영구적인 저장 실패 중 종료를 요청하면 기존 초안이 디스크에 남을 수 있음을 알리고 종료를 선택할 수 있게 한다.
 
 macOS 앱은 패키징 마지막에 인증서 없는 ad hoc 서명으로 Info.plist·아이콘·리소스를 함께 봉인한다. 그 후 모든 앱 파일의 SHA-256을 계산해 ZIP 안의 앱 옆에 manifest를 둔다. 이 순서로 서명과 인벤토리 사이의 자기 참조를 피한다. 원래 런타임의 공급사 서명은 그대로 검사한다.
+
+좁은 창에서는 SQL toolbar가 여러 줄로 감싸지며 고정 높이로 버튼을 잘라내지 않는다. TitleBar 공식 window options를 제품과 native fixture에 동일 적용하고 Windows window_control_area와 macOS native close는 기존 on_window_should_close → request_quit 확인 흐름을 유지한다. SQLite에는 Local file/In-memory를 표시하며 TLS는 네트워크 설정에만 붙인다. 공개 화면 예시는 테스트 전용 합성 데이터의 다중 행 JOIN/집계 실제 결과를 사용한다.
