@@ -2592,6 +2592,7 @@ impl Workbench {
         let sqlite = dialect == jdbc::SqlDialect::SQLite;
         let advanced = form.advanced;
         let tcps = form.oracle_tcps;
+        let sid = form.oracle_sid;
         let host = form.host.clone();
         let port = form.port.clone();
         let database = form.database.clone();
@@ -2603,8 +2604,12 @@ impl Workbench {
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Driver examples do not imply verified compatibility. Register the matching trusted JAR. SQLite has no network password; Oracle TCPS uses its own JDBC URL."))
                 .child(Self::field("Connection name", name, cx))
                 .when(postgres || oracle, |el| el.child(div().flex().gap_2().children([(false, "Basic connection"), (true, "Advanced JDBC URL")].into_iter().enumerate().map(|(index, (value, label))| Button::new(("connection-mode", index)).small().label(label).selected(advanced == value).on_click(cx.listener(move |this, _, window, cx| { let result = this.form.as_mut().map(|form| form.use_advanced(value, window, cx)); if let Some(Err(error)) = result { this.message(error.to_string(), true, cx); } cx.notify(); }))))))
-                .when(!advanced && (postgres || oracle), |el| el.child(div().v_flex().gap_4().child(div().flex().gap_4().child(Self::field("Host", host, cx)).child(Self::field("Port", port, cx))).child(Self::field(if oracle { "Service name" } else { "Database" }, database, cx))
-                    .when(oracle, |el| el.child(Button::new("oracle-transport").label(if tcps { "TCPS transport" } else { "TCP transport · Click for TCPS" }).selected(tcps).on_click(cx.listener(|this, _, _, cx| { if let Some(form) = &mut this.form { form.oracle_tcps = !form.oracle_tcps; } cx.notify(); }))))))
+                .when(!advanced && (postgres || oracle), |el| el.child(div().v_flex().gap_4().child(div().flex().gap_4().child(Self::field("Host", host, cx)).child(Self::field("Port", port, cx))).child(Self::field(if oracle && sid { "SID" } else if oracle { "Service name" } else { "Database" }, database, cx))
+                    .when(oracle, |el| el.child(div().v_flex().gap_2()
+                        .child(div().text_xs().font_medium().child("Oracle database identifier"))
+                        .child(div().flex().gap_2().children([(false, "Service name"), (true, "SID")].into_iter().enumerate().map(|(index, (value, label))| Button::new(("oracle-identifier", index)).small().label(label).selected(sid == value).disabled(value && tcps).tooltip(if value && tcps { "Switch to TCP to use a SID." } else if value { "SID connections use TCP." } else { "Service name supports TCP and TCPS" }).on_click(cx.listener(move |this, _, _, cx| { let result = this.form.as_mut().map(|form| form.use_oracle_sid(value)); if let Some(Err(error)) = result { this.message(error.to_string(), true, cx); } cx.notify(); })))))
+                        .child(Button::new("oracle-transport").label(if tcps { "TCPS transport" } else { "TCP transport · Click for TCPS" }).selected(tcps).disabled(sid).tooltip(if sid { "Select Service name to use TCPS." } else { "Switch TCP / TCPS explicitly" }).on_click(cx.listener(|this, _, _, cx| { let result = this.form.as_mut().map(|form| form.use_oracle_tcps(!form.oracle_tcps)); if let Some(Err(error)) = result { this.message(error.to_string(), true, cx); } cx.notify(); })))
+                        .when(tcps || sid, |el| el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(if tcps { "Switch to TCP to use a SID." } else { "Select Service name to use TCPS." })))))))
                 .when(advanced || sqlite || (!postgres && !oracle), |el| el.child(Self::field("JDBC URL · credentials must use their own fields", url, cx)))
                 .when(sqlite, |el| el.child(Button::new("choose-sqlite").label("Choose SQLite file…").on_click(cx.listener(|this, _, window, cx| this.browse_sqlite(window, cx)))))
                 .child(div().flex().gap_4().child(Self::field("User", user, cx)).child(Self::field("Password", password, cx)))
