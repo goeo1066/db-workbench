@@ -430,9 +430,22 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             let mut handler = ElementInputHandler::new(window.bounds(), form.jars.clone());
             handler.replace_text_in_range(Some(0..length), &jar, window, cx);
         })?;
-        h.update(cx, |view, window, cx| view.test_connection(window, cx))?;
+        h.update(cx, |view, window, cx| -> Result<(), String> {
+            // Deterministically exercise the same in-flight lookup as a slow
+            // hosted runner. The visible button and controller share this gate.
+            view.refresh_drivers(window, cx);
+            require(view.driver_loading && !view.can_test_connection(), "Test button stayed enabled during catalog refresh")?;
+            view.test_connection(window, cx);
+            require(!view.storage_busy && !view.test_preparing && view.test_worker.is_none(), "Disabled Test started a connection")
+        })??;
+        h.wait(cx, "connection form Test button re-enabled", |view, _| view.can_test_connection()).await?;
+        h.update(cx, |view, window, cx| -> Result<(), String> {
+            view.test_connection(window, cx);
+            require(view.storage_busy, "Enabled Test did not begin background validation")
+        })??;
         h.wait(cx, "real form test connection closed", |view, _| {
             !view.storage_busy
+                && !view.test_preparing
                 && view.test_worker.is_none()
                 && view.status == "Connection test succeeded · test session closed"
         })

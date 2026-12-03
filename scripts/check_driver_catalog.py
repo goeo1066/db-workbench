@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def run_catalog(env, executable=None):
     env = dict(env)
+    if bool(env.get("JDBC_TEST_SECOND_USER")) != bool(env.get("JDBC_TEST_SECOND_PASSWORD")):
+        raise ValueError("Supply both second-account fixture variables")
     source = Path(env["JDBC_TEST_DRIVER_JAR"]).resolve(strict=True)
     sqlite_source = Path(env["JDBC_TEST_SQLITE_JAR"]).resolve(strict=True)
     command = ([str(executable.resolve())] if executable else [
@@ -35,7 +37,10 @@ def run_catalog(env, executable=None):
                 process = subprocess.run(command + ["--phase", phase], cwd=ROOT, env=env,
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
                     errors="replace", timeout=180)
-                print(process.stdout.replace(env["JDBC_TEST_PASSWORD"], "[redacted]"), flush=True)
+                output = process.stdout.replace(env["JDBC_TEST_PASSWORD"], "[redacted]")
+                if env.get("JDBC_TEST_SECOND_PASSWORD"):
+                    output = output.replace(env["JDBC_TEST_SECOND_PASSWORD"], "[redacted]")
+                print(output, flush=True)
                 if process.returncode or not (state / (phase + ".done")).is_file():
                     raise RuntimeError("Native driver-catalog phase failed: " + phase)
                 phases.append(phase)
@@ -50,4 +55,6 @@ def run_catalog(env, executable=None):
             if cleanup.returncode:
                 raise RuntimeError("Driver-catalog synthetic OS credential cleanup failed")
     return {"status": "pass", "phases": phases,
+            "database_accounts": "distinct A/B accounts" if env.get("JDBC_TEST_SECOND_USER") else "one account, independent profile keys",
+            "current_user_verified": True,
             "scope": "two OS-store profiles, native manager, isolated JAR relocation, fresh process, real loopback PostgreSQL"}
