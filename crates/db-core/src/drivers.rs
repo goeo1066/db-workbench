@@ -37,37 +37,52 @@ impl DriverDefinition {
             || self.name.len() > 200
             || self.name.chars().any(char::is_control)
             || self.dbms.is_empty()
-            || self.dbms.len() > 80
+            || self.dbms.len() > 8192
+            || !self
+                .dbms
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_lowercase)
             || !self
                 .dbms
                 .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"+-._".contains(&c))
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"+-.".contains(&c))
         {
             return Err(CoreError::Validation(
                 "Enter a valid driver name and JDBC DBMS subprotocol".into(),
             ));
         }
-        if self.driver_class.len() > 512
-            || !self.driver_class.contains('.')
-            || !self.driver_class.split('.').all(|part| {
-                let mut chars = part.chars();
-                chars
-                    .next()
-                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
-                    && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-            })
-            || self.driver_jars.is_empty()
-            || self.driver_jars.len() > 8
-            || self.driver_jars.iter().any(|jar| {
-                jar.path.as_os_str().is_empty()
-                    || jar.sha256.len() != 64
-                    || !jar.sha256.bytes().all(|c| c.is_ascii_hexdigit())
-            })
-        {
-            return Err(CoreError::Validation(
-                "Register a JDBC class and 1–8 checksum-pinned driver JARs".into(),
-            ));
-        }
+        validate_registration(&self.driver_class, &self.driver_jars)?;
         Ok(())
     }
+}
+
+/// Keep migration and catalog acceptance identical to alpha.5 profile validation.
+pub(crate) fn validate_registration(class_name: &str, jars: &[DriverJar]) -> CoreResult<()> {
+    if class_name.len() > 512
+        || !class_name.split('.').all(|segment| {
+            let mut chars = segment.chars();
+            chars
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_' || ch == '$')
+                && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$')
+        })
+    {
+        return Err(CoreError::Validation(
+            "Enter a valid JDBC driver class name".into(),
+        ));
+    }
+    if jars.is_empty() || jars.len() > 8 {
+        return Err(CoreError::Validation(
+            "Register 1–8 JDBC driver JARs".into(),
+        ));
+    }
+    for jar in jars {
+        if jar.sha256.len() != 64 || !jar.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(CoreError::Validation(
+                "Driver registration is missing its SHA-256".into(),
+            ));
+        }
+    }
+    Ok(())
 }

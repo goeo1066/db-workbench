@@ -391,6 +391,31 @@ fn concurrent_migration_and_compare_and_swap_allow_only_one_shared_edit() {
             .iter()
             .all(|drivers| drivers.len() == 1 && drivers[0].id == lists[0][0].id)
     );
+    for backup in temp
+        .path()
+        .read_dir()
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "bak"))
+    {
+        let snapshot = rusqlite::Connection::open(&backup).unwrap();
+        let version: i64 = snapshot
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert!(
+            backup
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains(&format!(".v{version}-"))
+        );
+        assert_eq!(
+            snapshot
+                .query_row("SELECT count(*) FROM profiles", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
     let stale = lists[0][0].clone();
     let barrier = Arc::new(Barrier::new(2));
     let handles: Vec<_> = (0..2)
@@ -504,4 +529,84 @@ fn old_inline_callers_cannot_revert_a_shared_edit_but_explicit_alternative_is_al
     let rebound = store.save_registered_profile(&current).unwrap();
     assert_ne!(rebound.driver_id, Some(shared.id));
     assert_eq!(rebound.driver_class, "org.postgresql.AlternativeDriver");
+}
+
+#[test]
+fn alpha5_default_package_class_and_long_custom_subprotocol_migrate_with_identical_validation() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state.sqlite3");
+    let mut profiles = Vec::new();
+    for subprotocol in ["custom+graph.2-x".to_owned(), "x".repeat(300)] {
+        let mut p = profile("custom driver");
+        p.jdbc_url = format!("jdbc:{subprotocol}://localhost/database");
+        p.public_properties.clear();
+        p.driver_class = "Driver".into();
+        p.driver_jars[0].path = "".into(); // alpha.5 registration validation did not read paths.
+        p.validate().unwrap();
+        profiles.push(p);
+    }
+    legacy_database(&path, &profiles);
+    let store = Store::open(&path).unwrap();
+    for old in profiles {
+        let loaded = store
+            .profiles()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == old.id)
+            .unwrap();
+        assert_eq!(loaded.credential_key(), old.credential_key());
+        let definition = store
+            .drivers()
+            .unwrap()
+            .into_iter()
+            .find(|d| Some(&d.id) == loaded.driver_id.as_ref())
+            .unwrap();
+        assert_eq!(definition.driver_class, "Driver");
+        assert_eq!(definition.dbms, old.dbms());
+        definition.validate().unwrap();
+    }
+}
+
+#[test]
+fn profile_and_catalog_row_body_identity_mismatch_is_rejected_without_repair() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("legacy.sqlite3");
+    legacy_database(&path, &[profile("identity")]);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute("UPDATE profiles SET id='different-row-key'", [])
+        .unwrap();
+    assert!(Store::open(&path).is_err());
+    assert_eq!(
+        connection
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    let path = temp.path().join("catalog.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    let p = store.save_registered_profile(&profile("bound")).unwrap();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let driver = store.drivers().unwrap().remove(0);
+    let mut corrupt = driver.clone();
+    corrupt.id = uuid::Uuid::new_v4().to_string();
+    connection
+        .execute(
+            "UPDATE driver_definitions SET body=?1",
+            [serde_json::to_string(&corrupt).unwrap()],
+        )
+        .unwrap();
+    assert!(store.drivers().is_err());
+    assert!(store.resolve_profile_driver(&p).is_err());
+    connection
+        .execute(
+            "UPDATE driver_definitions SET body=?1",
+            [serde_json::to_string(&driver).unwrap()],
+        )
+        .unwrap();
+    connection
+        .execute("UPDATE profiles SET id='different-row-key'", [])
+        .unwrap();
+    assert!(store.profiles().is_err());
+    assert!(store.delete_profile("different-row-key").is_err());
 }
