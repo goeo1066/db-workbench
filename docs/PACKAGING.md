@@ -97,4 +97,27 @@ The original [application artwork](../assets/app-icon.png) shows a cyan database
 
 The x64 MSI packages the same verified files as the portable ZIP and installs a Start menu shortcut. WiX 3.14 supplies `candle.exe` and `light.exe` on the Windows build host. After portable package verification, run `python scripts/windows_msi.py target/packages/windows-x86_64/DBWorkbench target/packages/windows-x86_64/db-workbench-windows-x86_64.msi`. Increment the numeric MSI ProductVersion in Cargo workspace metadata for each new installer release. Keep the UpgradeCode constant so Windows can replace an older installation. User profiles, worksheets and OS credentials live outside the MSI payload.
 
+The worksheet development build is `0.1.0-alpha.7`, with MSI ProductVersion
+`0.1.7`. Its interactive upgrade fixture installs the published
+[alpha.6 MSI](https://github.com/goeo1066/db-workbench/releases/tag/v0.1.0-alpha.6)
+first, then upgrades to the development payload. The frozen baseline is
+`0.1.0-alpha.6` / MSI `0.1.6`, SHA256
+`38580d28ff3ed87bd4dec7283a95ee45778907fac7d0b11ac8b174246450a500`.
+On 2026-12-03, the downloaded 41,574,565-byte MSI matched both the release asset
+API digest and its published `SHA256SUMS`. The fetch script checks cached and new
+bytes against this hash and skips the baseline when the current MSI version is
+not newer. Wrong bytes fail without overwriting an existing cache.
+
+The installer still uses the same UpgradeCode, per-machine installation, Start
+menu shortcut, portable payload and interactive Welcome/Ready/Progress/Finish
+flow. The separate alpha.5 application-data migration fixture remains the schema
+upgrade reference. Updating these version fields does not publish a release;
+alpha.6-to-alpha.7 install/upgrade/uninstall and interactive Finish behavior must
+still pass on the Windows runner for the final candidate.
+
 This developer preview uses an unsigned MSI. Public publisher identification requires an Authenticode signing identity. A managed Windows installation may apply its own application-control policy. [Microsoft Windows Installer signing guidance](https://learn.microsoft.com/windows/win32/msi/authoring-a-fully-verified-signed-installation)
+
+
+### Worksheet editor attribution
+
+The alpha.7 application builds a modified copy of gpui-base 0.12.0. The vendored tree records the upstream revision and identifies the two changed source files. The macOS arm64 and Windows x64 license inventories each include `LICENSE-APACHE` and `PATCHES.md` under the gpui-base entry. The SQLite, PostgreSQL and Oracle test drivers remain external to the distribution. [Patch record](../vendor/gpui-base/PATCHES.md) · [Apache License 2.0 redistribution terms](https://www.apache.org/licenses/LICENSE-2.0#redistribution)

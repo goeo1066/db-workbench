@@ -176,3 +176,308 @@ fn worksheet_forwards_terminator_without_changing_literals_comments_or_binds() {
         println!("Oracle worksheet terminator/literal/comment/bind/multiple-rejection/reuse: pass");
     }
 }
+
+#[test]
+#[ignore = "requires disposable Oracle Free fixture"]
+fn worksheet_actor_pages_one_cursor_after_closing_its_sibling() {
+    let worker = ConnectionWorker::connect(
+        runtime(),
+        profile("FREEPDB1", false),
+        Credentials::new(std::env::var("ORACLE_SID_TEST_PASSWORD").unwrap()),
+    );
+    let event = wait(&worker);
+    assert_eq!(event.state.transaction, TransactionState::ManualIdle);
+    assert!(
+        matches!(event.kind, EventKind::Connected { worksheet, .. } if worksheet.callable_ref_cursors == Support::Supported)
+    );
+    let parameters = (1..=2)
+        .map(|index| CallParameter {
+            index,
+            direction: ParameterMode::Out,
+            value: None,
+            sql_type: 2012,
+            scale_or_length: 0,
+            type_name: None,
+        })
+        .collect();
+    let request = CallRequest {
+        name: vec!["C##JDBC_SID".into(), "WORKSHEET_CURSORS".into()],
+        parameters,
+        has_return: false,
+    };
+    worker
+        .submit(Command::CallOracle {
+            request,
+            options: ExecuteOptions {
+                page_rows: 1,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let call = match wait(&worker).kind {
+        EventKind::Called(call) => call,
+        EventKind::Failed(e) => panic!("Oracle worksheet call failed: {e}"),
+        _ => panic!("expected routine outputs"),
+    };
+    let cursor = |ix: usize| match &call.outputs[ix].value {
+        CallValue::Cursor { result_id, .. } => *result_id,
+        _ => panic!("expected cursor"),
+    };
+    worker.submit(Command::CloseCallCursor(cursor(1))).unwrap();
+    assert!(matches!(wait(&worker).kind, EventKind::CallCursorClosed(_)));
+    for n in 1..=3 {
+        worker
+            .submit(Command::FetchCall {
+                result_id: cursor(0),
+                page_rows: 1,
+            })
+            .unwrap();
+        match wait(&worker).kind {
+            EventKind::CallPage(_, page) => {
+                assert_eq!(page.rows, [vec![Value::Decimal(n.to_string())]])
+            }
+            EventKind::Failed(e) => panic!("Oracle cursor fetch failed: {e}"),
+            _ => panic!("expected next cursor page"),
+        }
+    }
+    worker.submit(Command::CloseCall(call.call_id)).unwrap();
+    assert!(matches!(wait(&worker).kind, EventKind::CallClosed));
+    worker
+        .submit(Command::Close {
+            policy: ClosePolicy::RollbackPending,
+        })
+        .unwrap();
+    assert!(matches!(wait(&worker).kind, EventKind::Closed));
+}
+
+#[test]
+#[ignore = "requires disposable Oracle Free fixture; no user endpoints"]
+fn oracle_table_cell_actor_uses_exact_predicates_and_manual_commit() {
+    fn rows(result: QueryResult) -> Vec<Vec<Value>> {
+        let QueryResult::Rows { page, .. } = result else {
+            panic!("expected rows")
+        };
+        page.rows
+    }
+    fn command(worker: &ConnectionWorker, command: Command) -> EventKind {
+        worker.submit(command).unwrap();
+        wait(worker).kind
+    }
+    fn load(worker: &ConnectionWorker) -> (TableSchema, Vec<Vec<Value>>) {
+        match command(
+            worker,
+            Command::LoadTable {
+                identity: TableIdentity {
+                    catalog: None,
+                    schema: "C##JDBC_SID".into(),
+                    table: "WORKSHEET_CELL".into(),
+                },
+                options: Default::default(),
+            },
+        ) {
+            EventKind::TableLoaded { schema, result } => (schema, rows(result)),
+            EventKind::Failed(error) => panic!("load failed: {error}"),
+            _ => panic!("unexpected load event"),
+        }
+    }
+    fn apply(
+        worker: &ConnectionWorker,
+        schema: TableSchema,
+        original: &[Vec<Value>],
+        drafts: CellDrafts,
+    ) -> EventKind {
+        let updates = drafts.updates(&schema, original).unwrap();
+        let refresh = drafts.reread(&schema, original).unwrap();
+        command(
+            worker,
+            Command::ApplyTable {
+                updates,
+                refresh,
+                options: Default::default(),
+            },
+        )
+    }
+    let p = profile("FREEPDB1", false);
+    let mut observer = connect(&p).unwrap();
+    let worker = ConnectionWorker::connect(
+        runtime(),
+        p,
+        Credentials::new(std::env::var("ORACLE_SID_TEST_PASSWORD").unwrap()),
+    );
+    assert!(matches!(wait(&worker).kind, EventKind::Connected { .. }));
+    assert!(matches!(
+        command(&worker, Command::SetAutoCommit(false)),
+        EventKind::AutoCommitChanged
+    ));
+    let (schema, original) = load(&worker);
+    assert_eq!(schema.primary_key, vec![0, 1]);
+    assert!(
+        schema.readonly_reason.is_none(),
+        "{:?}",
+        schema.readonly_reason
+    );
+    let mut drafts = CellDrafts::default();
+    drafts
+        .stage(
+            &schema,
+            &original,
+            0,
+            2,
+            Value::Text("한글 ' exact 💾".into()),
+        )
+        .unwrap();
+    drafts
+        .stage(&schema, &original, 0, 3, Value::Decimal("10.23".into()))
+        .unwrap();
+    match apply(&worker, schema, &original, drafts) {
+        EventKind::TableApplied {
+            outcome: ApplyOutcome::Applied { rows: 1 },
+            refreshed: Ok(result),
+        } => {
+            let updated = rows(result);
+            assert_eq!(updated[0][2], Value::Text("한글 ' exact 💾".into()));
+            assert_eq!(updated[0][3], Value::Decimal("10.23".into()));
+        }
+        EventKind::Failed(error) => panic!("apply failed: {error}"),
+        _ => panic!("unexpected apply event"),
+    }
+    assert_eq!(
+        rows(
+            observer
+                .execute(
+                    "SELECT note FROM worksheet_cell WHERE a=1 AND b=1",
+                    &[],
+                    Default::default()
+                )
+                .unwrap()
+        )[0][0],
+        Value::Text("old".into())
+    );
+    assert!(matches!(
+        command(&worker, Command::Commit),
+        EventKind::Committed
+    ));
+    assert_eq!(
+        rows(
+            observer
+                .execute(
+                    "SELECT note FROM worksheet_cell WHERE a=1 AND b=1",
+                    &[],
+                    Default::default()
+                )
+                .unwrap()
+        )[0][0],
+        Value::Text("한글 ' exact 💾".into())
+    );
+    let (schema, original) = load(&worker);
+    observer
+        .execute(
+            "UPDATE worksheet_cell SET note='external' WHERE a=1 AND b=1",
+            &[],
+            Default::default(),
+        )
+        .unwrap();
+    let mut drafts = CellDrafts::default();
+    drafts
+        .stage(
+            &schema,
+            &original,
+            0,
+            2,
+            Value::Text("must not overwrite".into()),
+        )
+        .unwrap();
+    assert!(matches!(
+        apply(&worker, schema, &original, drafts),
+        EventKind::TableApplied {
+            outcome: ApplyOutcome::Conflict {
+                index: 0,
+                affected: Some(0)
+            },
+            refreshed: Ok(_)
+        }
+    ));
+    assert!(matches!(
+        command(&worker, Command::Rollback),
+        EventKind::RolledBack
+    ));
+    assert_eq!(
+        rows(
+            observer
+                .execute(
+                    "SELECT note FROM worksheet_cell WHERE a=1 AND b=1",
+                    &[],
+                    Default::default()
+                )
+                .unwrap()
+        )[0][0],
+        Value::Text("external".into())
+    );
+    assert!(matches!(
+        command(
+            &worker,
+            Command::Close {
+                policy: ClosePolicy::RollbackPending
+            }
+        ),
+        EventKind::Closed
+    ));
+    observer.close(ClosePolicy::RollbackPending).unwrap();
+    println!(
+        "Oracle table CELL composite NUMBER keys, Unicode exact predicate, decimal 10.23, Apply/Commit observer and conflict: pass"
+    );
+}
+
+#[test]
+#[ignore = "requires disposable Oracle Free fixture; no user endpoints"]
+fn oracle_metadata_patterns_use_forward_slash_for_exact_identifiers() {
+    let mut session = connect(&profile("FREEPDB1", false)).unwrap();
+    for legacy in [true, false] {
+        let pattern = |name: &str| {
+            if legacy {
+                metadata_exact_pattern(name)
+            } else {
+                metadata_exact_pattern_for_dialect(name, SqlDialect::Oracle)
+            }
+        };
+        for columns in [false, true] {
+            let request = if columns {
+                MetadataRequest::Columns {
+                    catalog: None,
+                    schema_pattern: Some(pattern("C##JDBC_SID")),
+                    table_pattern: Some(pattern("WORKSHEET_CELL")),
+                    column_pattern: None,
+                }
+            } else {
+                MetadataRequest::Tables {
+                    catalog: None,
+                    schema_pattern: Some(pattern("C##JDBC_SID")),
+                    table_pattern: Some(pattern("WORKSHEET_CELL")),
+                    types: vec!["TABLE".into()],
+                }
+            };
+            let QueryResult::Rows {
+                result_id, page, ..
+            } = session
+                .metadata(request, ExecuteOptions::default())
+                .unwrap()
+            else {
+                panic!("expected metadata rows")
+            };
+            assert!(!page.has_more);
+            assert_eq!(
+                page.rows.len(),
+                if legacy {
+                    0
+                } else if columns {
+                    4
+                } else {
+                    1
+                },
+                "legacy={legacy}, columns={columns}"
+            );
+            session.close_result(result_id).unwrap();
+        }
+    }
+    session.close(ClosePolicy::RollbackPending).unwrap();
+}

@@ -234,6 +234,22 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     if phase == "stability" || phase == "stability-restore" {
         return stability_case(&h, cx, phase == "stability-restore").await;
     }
+    if phase == "multicaret-reference" {
+        multicaret_reference(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
+    if phase == "multicaret-soak" || phase == "multicaret-restore" {
+        multicaret_soak(&h, cx, phase == "multicaret-restore").await?;
+        return finish_phase(&h, &phase, cx);
+    }
+    if phase == "multicaret" {
+        multicaret_case(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
+    if phase == "table-data" {
+        table_data_case(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "storage-retry" {
         storage_retry_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
@@ -244,6 +260,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     }
     if phase.starts_with("remembered-") {
         remembered_case(&h, cx, &phase).await?;
+        return finish_phase(&h, &phase, cx);
+    }
+    if phase == "routine" {
+        routine_panel_fixture(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
     }
     if phase == "postgres" {
@@ -479,7 +499,8 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             })
         })
         .await?;
-        println!("PASS native Connect action → core actor → real JVM SQLite");
+        require(h.update(cx, |view, _, _| view.active_tab().unwrap().state.transaction == jdbc::TransactionState::ManualIdle)?, "First SQLite worksheet did not start in manual mode")?;
+        println!("PASS native Connect action → core actor → real JVM SQLite with manual commit");
         h.update(cx, |view, window, cx| view.delete_connection(window, cx))?;
         require(
             h.update(cx, |view, window, cx| {
@@ -616,8 +637,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             "Executing the selection changed the SQL document",
         )?;
         println!("PASS configured execute keyboard chord runs exactly the selected statement and preserves the document");
-        eprintln!("STAGE entering manual transaction");
-        h.update(cx, |view, window, cx| view.toggle_auto_commit(window, cx))?;
+        h.action(cx, Commit).await?;
         h.wait(cx, "manual transaction", |view, _| {
             view.active_tab().is_some_and(|tab| {
                 !tab.busy && tab.state.transaction == jdbc::TransactionState::ManualIdle
@@ -708,6 +728,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             "Rollback-close persisted the uncommitted row",
         )?;
         println!("PASS pending-transaction dialog and rollback-close/reconnect");
+        finish_read_transaction(&h, cx).await?;
         h.action(cx, Disconnect).await?;
         h.wait(cx, "final disconnect", |view, _| {
             view.active_tab()
@@ -953,10 +974,11 @@ pub fn native_test_main() {
         if phase == "remembered-stale" {
             seed_stale_remembered().expect("synthetic stale credential");
         }
+        if phase == "table-data" { prepare_table_data_fixture().expect("private table data fixture"); }
         if phase == "postgres" {
             prepare_postgres().expect("isolated loopback PostgreSQL fixtures");
         }
-        if phase == "stability" {
+        if phase == "stability" || phase == "multicaret-soak" {
             prepare_stability().expect("isolated stability fixtures");
         }
         let background_stability = phase.starts_with("stability")
@@ -1065,10 +1087,16 @@ pub fn native_test_main() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&root).expect("isolated test directory");
-    for phase in ["storage-retry", "flow", "restore", "verify-theme"] {
+    for phase in ["routine", "table-data", "storage-retry", "flow", "restore", "verify-theme", "multicaret"] {
+        let phase_state = if matches!(phase, "multicaret" | "routine" | "table-data") {
+            root.join(phase)
+        } else {
+            root.clone()
+        };
+        std::fs::create_dir_all(&phase_state).expect("isolated phase directory");
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--phase", phase])
-            .env("DB_WORKBENCH_STATE_DIR", &root)
+            .env("DB_WORKBENCH_STATE_DIR", &phase_state)
             .stdout(std::process::Stdio::inherit())
             .stderr(std::process::Stdio::inherit())
             .spawn()
@@ -1090,7 +1118,7 @@ pub fn native_test_main() {
         }
         let output = child.wait_with_output().expect("phase output");
         print!("{}", String::from_utf8_lossy(&output.stdout));
-        if !output.status.success() || !root.join(format!("{phase}.done")).is_file() {
+        if !output.status.success() || !phase_state.join(format!("{phase}.done")).is_file() {
             eprintln!("{}", String::from_utf8_lossy(&output.stderr));
             panic!(
                 "Native phase {phase} failed; state retained at {}",

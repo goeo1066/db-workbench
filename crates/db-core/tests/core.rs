@@ -1219,3 +1219,22 @@ fn failed_secure_store_write_preserves_the_previous_saved_value() {
         "synthetic-original"
     );
 }
+
+#[test]
+fn metadata_patterns_use_the_validated_driver_escape() {
+    let identifier = "한_/%\\name";
+    assert_eq!(
+        metadata_exact_pattern_for_dialect(identifier, jdbc::SqlDialect::Oracle),
+        "한/_///%\\name"
+    );
+    for dialect in [
+        jdbc::SqlDialect::PostgreSql,
+        jdbc::SqlDialect::SQLite,
+        jdbc::SqlDialect::Generic,
+    ] {
+        assert_eq!(
+            metadata_exact_pattern_for_dialect(identifier, dialect),
+            metadata_exact_pattern(identifier)
+        );
+    }
+}

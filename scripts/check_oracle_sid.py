@@ -58,6 +58,24 @@ def main():
             sql = f"""whenever sqlerror exit failure
 create user C##JDBC_SID identified by "{password}" container=all;
 grant create session to C##JDBC_SID container=all;
+alter session set container=FREEPDB1;
+create or replace procedure C##JDBC_SID.worksheet_cursors(a out sys_refcursor, b out sys_refcursor) as
+begin
+  open a for select level as id from dual connect by level <= 3 order by id;
+  open b for select 'cursor' as label from dual;
+end;
+/
+declare
+  fixture_tablespace varchar2(128);
+begin
+  select default_tablespace into fixture_tablespace from dba_users where username = 'C##JDBC_SID';
+  execute immediate 'alter user C##JDBC_SID quota 10M on ' || dbms_assert.enquote_name(fixture_tablespace);
+end;
+/
+create table C##JDBC_SID.worksheet_cell(a NUMBER(10,0), b NUMBER(10,0), note VARCHAR2(200 CHAR), amount NUMBER(10,2), primary key(a,b));
+insert into C##JDBC_SID.worksheet_cell values(1,1,'old',1.25);
+insert into C##JDBC_SID.worksheet_cell values(1,2,NULL,2.50);
+commit;
 select instance_name from v$instance;
 select banner_full from v$version;
 exit
@@ -96,6 +114,7 @@ exit
                 "profile_generated_urls": "pass",
                 "jdbc_select_instance_container_one": "pass",
                 "worksheet_terminator_literal_comment_bind_rejection_reuse": "pass",
+                "table_cell_composite_key_unicode_decimal_conflict_manual_commit": "pass",
                 "host": "Linux x86_64",
                 "run_id": os.environ.get("GITHUB_RUN_ID"),
             }

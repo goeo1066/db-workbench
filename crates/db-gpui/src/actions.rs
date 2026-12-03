@@ -5,6 +5,7 @@ actions!(
     workbench,
     [
         ExecuteQuery,
+        SelectNextOccurrence,
         CancelQuery,
         NewQuery,
         CloseQuery,
@@ -27,6 +28,7 @@ actions!(
         FetchNext,
         CopyResult,
         CopyGridSelection,
+        EditTableCell,
         Quit,
     ]
 );
@@ -49,6 +51,12 @@ impl ActionInfo {
 
 pub fn registry() -> Vec<ActionInfo> {
     vec![
+        ActionInfo {
+            name: "Add selection for next occurrence",
+            mac: "ctrl-g",
+            windows: "alt-j",
+            action: || Box::new(SelectNextOccurrence),
+        },
         ActionInfo {
             name: "Manage JDBC drivers",
             mac: "",
@@ -191,6 +199,7 @@ pub fn registry() -> Vec<ActionInfo> {
 }
 
 pub fn init(overrides: &std::collections::BTreeMap<String, String>, cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("f2", EditTableCell, Some("ResultGrid"))]);
     cx.bind_keys([KeyBinding::new(
         "ctrl-c",
         CopyGridSelection,

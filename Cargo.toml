@@ -4,18 +4,21 @@ default-members = ["crates/db-core"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 edition = "2024"
 license = "MIT"
 rust-version = "1.100"
 repository = "https://github.com/goeo1066/db-workbench"
 
 [workspace.dependencies]
-jdbc-for-rust = { git = "https://github.com/goeo1066/jdbc-for-rust", rev = "eb147d5aa73fd41b47de2e5fc25a7c75c7a7f8c6" }
+jdbc-for-rust = { git = "https://github.com/goeo1066/jdbc-for-rust", rev = "dd05b97870eb958618fb6c6b80f2ccb813e0fd54" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 
 [workspace.metadata.windows-installer]
 # Three numeric fields for Windows Installer's major-upgrade comparison.
-product-version = "0.1.6"
+product-version = "0.1.7"
+
+[patch.crates-io]
+gpui-base = { path = "vendor/gpui-base" }

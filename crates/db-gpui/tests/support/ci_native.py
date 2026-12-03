@@ -36,7 +36,7 @@ def prepare():
     spec.loader.exec_module(package)
     home = package.fetch_jdk(JDBC / 'target' / 'toolchains')
     worker = JDBC / 'target' / 'worker'
-    subprocess.run([sys.executable, str(JDBC / 'scripts' / 'build-worker.py'), '--java-home', str(home), '--output', str(worker)], check=True)
+    subprocess.run([sys.executable, str(JDBC / 'scripts' / 'build-worker.py'), '--java-home', str(home), '--output', str(worker), '--with-test-fixtures'], check=True)
     bundle = ROOT / 'target' / 'gui-runtime'
     if bundle.exists():
         shutil.rmtree(bundle)  # CI-owned build output only.
@@ -52,6 +52,7 @@ def prepare():
         'DB_WORKBENCH_JAVA': str(java.resolve()),
         'DB_WORKBENCH_WORKER': str((bundle / 'worker' / 'jdbc-worker.jar').resolve()),
         'DB_WORKBENCH_TEST_SQLITE_JAR': str(driver.resolve()),
+        'DB_WORKBENCH_TEST_CALLABLE_JAR': str((JDBC/'target/test-fixtures/jdbc-fixtures.jar').resolve()),
     })
     write('provenance.json', {
         'platform': platform.platform(), 'machine': platform.machine(),

@@ -40,6 +40,10 @@ pub struct QueryTab {
     profile: Option<Profile>,
     state: jdbc::SessionState,
     capabilities: jdbc::Capabilities,
+    worksheet_capabilities: jdbc::WorksheetCapabilities,
+    oracle_form: Option<RoutineForm>,
+    oracle_results: Option<RoutineResults>,
+    routine_boundary: bool,
     dirty: bool,
     draft_id: String,
     edited_at: Option<Instant>,
@@ -73,6 +77,7 @@ pub struct QueryTab {
     metadata_target: Option<MetadataTarget>,
     parameters: Vec<ParameterInput>,
     show_parameters: bool,
+    table_data: Option<TableView>,
     _subscriptions: Vec<Subscription>,
 }
 #[derive(Clone)]
@@ -140,8 +145,16 @@ fn application_icon(cx: &App) -> Arc<RenderImage> {
 }
 
 include!("driver_manager.rs");
+mod oracle_calls {
+    use super::*;
+    include!("oracle_calls.rs");
+}
+use oracle_calls::{RoutineForm, RoutineResults};
+include!("multicaret.rs");
+include!("table_data.rs");
 
 pub struct Workbench {
+    cell_editor: Option<CellEditor>,
     drivers: Vec<core::DriverDefinition>,
     show_drivers: bool,
     driver_form: Option<DriverForm>,
@@ -199,6 +212,7 @@ impl Workbench {
             drivers: Vec::new(),
             show_drivers: false,
             driver_form: None,
+            cell_editor: None,
             driver_loading: false,
             driver_form_refresh: None,
             driver_saving: false,
@@ -298,6 +312,7 @@ impl Workbench {
         self.next_tab_id += 1;
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
+                .worksheet_multicaret(true)
                 .language("sql")
                 .soft_wrap(false)
                 .line_number(true)
@@ -341,6 +356,17 @@ impl Workbench {
             }
         });
         let profile = self.selected_profile();
+        let grid_subscription = cx.subscribe_in(
+            &grid,
+            window,
+            move |this, _, event: &gpui_kit::component::table::TableEvent, window, cx| {
+                if let gpui_kit::component::table::TableEvent::DoubleClickedCell(row, col) = event
+                    && this.active_tab().is_some_and(|tab| tab.id == id)
+                {
+                    this.edit_table_cell(*row, *col, window, cx);
+                }
+            },
+        );
         self.tabs.push(QueryTab {
             id,
             title: format!("Query {id}"),
@@ -352,6 +378,10 @@ impl Workbench {
             profile,
             state: jdbc::SessionState::default(),
             capabilities: jdbc::Capabilities::default(),
+            worksheet_capabilities: jdbc::WorksheetCapabilities::default(),
+            oracle_form: None,
+            oracle_results: None,
+            routine_boundary: false,
             dirty: false,
             draft_id: self
                 .recovery_session
@@ -389,7 +419,8 @@ impl Workbench {
             metadata_target: None,
             parameters: vec![],
             show_parameters: false,
-            _subscriptions: vec![subscription],
+            table_data: None,
+            _subscriptions: vec![subscription, grid_subscription],
         });
         self.active = self.tabs.len() - 1;
         self.show_drivers = false;
@@ -1120,6 +1151,20 @@ impl Workbench {
         let Some(tab) = self.active_tab_mut() else {
             return false;
         };
+        if tab
+            .table_data
+            .as_ref()
+            .is_some_and(|t| !t.drafts.is_empty())
+            && !matches!(
+                command,
+                core::Command::ApplyTable { .. } | core::Command::Commit | core::Command::Rollback
+            )
+        {
+            tab.status = "Unsent cell drafts remain. Apply them, or explicitly Discard before changing the result or session.".into();
+            tab.error = true;
+            cx.notify();
+            return false;
+        }
         let Some(worker) = &tab.worker else {
             self.message("Connect this SQL tab first.", true, cx);
             return false;
@@ -1127,10 +1172,40 @@ impl Workbench {
         if tab.busy {
             return false;
         }
+        if (tab.oracle_form.is_some() || tab.oracle_results.is_some())
+            && !matches!(
+                command,
+                core::Command::CallOracle { .. }
+                    | core::Command::FetchCall { .. }
+                    | core::Command::CloseCallCursor(_)
+                    | core::Command::CloseCall(_)
+            )
+        {
+            tab.status = "Close the routine panel to return to the worksheet.".into();
+            cx.notify();
+            return false;
+        }
+        if tab.state.transaction == jdbc::TransactionState::Unknown
+            && matches!(
+                command,
+                core::Command::Execute { .. }
+                    | core::Command::CallOracle { .. }
+                    | core::Command::ApplyTable { .. }
+                    | core::Command::SetAutoCommit(_)
+            )
+        {
+            tab.status = "Transaction outcome unknown. Reconnect and verify pending work before executing SQL.".into();
+            tab.error = true;
+            cx.notify();
+            return false;
+        }
         if tab.state.transaction == jdbc::TransactionState::ManualFailed
             && matches!(
                 command,
                 core::Command::Execute { .. }
+                    | core::Command::CallOracle { .. }
+                    | core::Command::LoadTable { .. }
+                    | core::Command::ApplyTable { .. }
                     | core::Command::Metadata { .. }
                     | core::Command::Fetch { .. }
                     | core::Command::Commit
@@ -1143,6 +1218,7 @@ impl Workbench {
             return false;
         }
         if matches!(command, core::Command::Commit | core::Command::Rollback)
+            && !tab.routine_boundary
             && matches!(
                 tab.state.transaction,
                 jdbc::TransactionState::AutoCommit | jdbc::TransactionState::Unknown
@@ -1153,8 +1229,20 @@ impl Workbench {
             cx.notify();
             return false;
         }
+        let replaces_table = matches!(
+            command,
+            core::Command::Execute { .. }
+                | core::Command::Metadata { .. }
+                | core::Command::CallOracle { .. }
+        );
         match worker.submit(command) {
             Ok(_) => {
+                if replaces_table && tab.table_data.take().is_some() {
+                    tab.grid.update(cx, |grid, cx| {
+                        grid.delegate_mut().draft_values.clear();
+                        grid.refresh(cx);
+                    });
+                }
                 tab.busy = true;
                 tab.cancelling = false;
                 tab.error = false;
@@ -1184,6 +1272,14 @@ impl Workbench {
             return;
         }
         let editor = tab.editor.read(cx);
+        if editor.selection_count() > 1 {
+            self.message(
+                "Press Esc to keep one cursor before executing SQL.",
+                true,
+                cx,
+            );
+            return;
+        }
         let selection = editor.selected_range();
         let sql = if selection.is_empty() {
             editor.value().to_string()
@@ -1264,6 +1360,13 @@ impl Workbench {
     }
 
     fn fetch_next(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab_mut()
+            && tab.oracle_results.is_some()
+        {
+            Self::fetch_routine_page(tab, false);
+            cx.notify();
+            return;
+        }
         let result = self.active_tab().and_then(|tab| tab.result_id);
         if let Some(result_id) = result {
             self.submit_active(
@@ -1295,6 +1398,10 @@ impl Workbench {
                 return;
             }
         }
+        let dialect = self
+            .active_tab()
+            .and_then(|tab| tab.profile.as_ref())
+            .map_or(jdbc::SqlDialect::Generic, core::Profile::dialect);
         let request = match &target {
             MetadataTarget::Catalogs => jdbc::MetadataRequest::Catalogs,
             MetadataTarget::Schemas => jdbc::MetadataRequest::Schemas {
@@ -1307,7 +1414,8 @@ impl Workbench {
                 catalog: self
                     .active_tab()
                     .and_then(|tab| tab.selected_catalog.clone()),
-                schema_pattern: (!schema.is_empty()).then(|| core::metadata_exact_pattern(schema)),
+                schema_pattern: (!schema.is_empty())
+                    .then(|| core::metadata_exact_pattern_for_dialect(schema, dialect)),
                 table_pattern: None,
                 types: vec!["TABLE".into(), "VIEW".into()],
             },
@@ -1315,8 +1423,9 @@ impl Workbench {
                 catalog: self
                     .active_tab()
                     .and_then(|tab| tab.selected_catalog.clone()),
-                schema_pattern: (!schema.is_empty()).then(|| core::metadata_exact_pattern(schema)),
-                table_pattern: Some(core::metadata_exact_pattern(table)),
+                schema_pattern: (!schema.is_empty())
+                    .then(|| core::metadata_exact_pattern_for_dialect(schema, dialect)),
+                table_pattern: Some(core::metadata_exact_pattern_for_dialect(table, dialect)),
                 column_pattern: None,
             },
             MetadataTarget::PrimaryKeys(schema, table) => jdbc::MetadataRequest::PrimaryKeys {
@@ -1356,6 +1465,7 @@ impl Workbench {
                 .iter()
                 .find(|tab| {
                     tab.dirty
+                        && !tab.editor.read(cx).is_composing()
                         && tab.recovery_revision != tab.attempted_revision
                         && (tab
                             .edited_at
@@ -1435,6 +1545,8 @@ impl Workbench {
         if self.quitting && self.tabs.is_empty() {
             self.continue_quit(window, cx);
         }
+        let active_worksheet = self.active_tab().map(|tab| tab.id);
+        let shell_focus = self.focus.clone();
         let mut changed = false;
         let mut verified_passwords = Vec::new();
         let mut authentication_prompts = Vec::new();
@@ -1475,15 +1587,67 @@ impl Workbench {
                     tab.elapsed = started.elapsed();
                 }
                 match event.kind {
-                    core::EventKind::Connected { capabilities } => {
+                    core::EventKind::Connected {
+                        capabilities,
+                        worksheet,
+                    } => {
                         if let Some(auth) = tab.connection_auth.take()
                             && let Some(password) = auth.password
                         {
                             verified_passwords.push((auth.profile, password));
                         }
+                        tab.oracle_results = None;
+                        tab.oracle_form = None;
+                        tab.routine_boundary = false;
+                        tab.worksheet_capabilities = worksheet;
                         tab.capabilities = capabilities;
                         tab.status = "Connected · independent session".into();
                         tab.error = false;
+                    }
+                    core::EventKind::Called(result) => {
+                        Self::accept_call(tab, result, limits, window, cx);
+                        if active_worksheet == Some(tab.id) {
+                            let focus = tab
+                                .visible_result_grid()
+                                .map(|grid| grid.focus_handle(cx))
+                                .unwrap_or_else(|| shell_focus.clone());
+                            focus.focus(window, cx);
+                            window.on_next_frame(move |window, cx| focus.focus(window, cx));
+                        }
+                    }
+                    core::EventKind::CallPage(id, page) => {
+                        Self::accept_call_page(tab, id, page, cx)
+                    }
+                    core::EventKind::CallCursorClosed(id) => {
+                        if let Some(results) = &mut tab.oracle_results {
+                            results.remove_cursor(id);
+                        }
+                        tab.status = "Cursor closed".into();
+                    }
+                    core::EventKind::CallClosed => {
+                        tab.routine_boundary = event.state.connection
+                            == jdbc::ConnectionState::Ready
+                            && event.state.transaction == jdbc::TransactionState::Unknown
+                            && tab
+                                .oracle_results
+                                .as_ref()
+                                .is_some_and(|results| !results.failed);
+                        tab.oracle_results = None;
+                        tab.oracle_form = None;
+                        if active_worksheet == Some(tab.id) {
+                            let focus = tab.editor.focus_handle(cx);
+                            focus.focus(window, cx);
+                            window.on_next_frame(move |window, cx| focus.focus(window, cx));
+                        }
+                        tab.status = if tab.routine_boundary {
+                            "Routine may have committed internally. Commit or roll back any remaining work before running SQL."
+                        } else { "Routine results closed" }.into();
+                    }
+                    core::EventKind::TableLoaded { schema, result } => {
+                        Self::accept_table_loaded(tab, schema, result, limits, cx)
+                    }
+                    core::EventKind::TableApplied { outcome, refreshed } => {
+                        Self::accept_table_applied(tab, outcome, refreshed, limits, cx)
                     }
                     core::EventKind::Executed(result) => {
                         Self::accept_result(tab, result, limits, cx)
@@ -1525,16 +1689,39 @@ impl Workbench {
                         }
                     }
                     core::EventKind::AutoCommitChanged => {
+                        tab.routine_boundary = false;
+                        if let Some(table) = tab.table_data.as_mut() {
+                            table.stale = true;
+                            table.applied = false;
+                        }
                         tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Transaction mode updated".into();
                     }
                     core::EventKind::Committed => {
+                        tab.routine_boundary = false;
+                        if let Some(table) = tab.table_data.as_mut() {
+                            // Unsent drafts retain their original PK/value predicates across
+                            // transaction boundaries; conflicts are checked on the next Apply.
+                            if table.drafts.is_empty() {
+                                table.stale = true;
+                            }
+                            table.applied = false;
+                        }
                         tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Committed".into();
                     }
                     core::EventKind::RolledBack => {
+                        tab.routine_boundary = false;
+                        if let Some(table) = tab.table_data.as_mut() {
+                            // Unsent drafts retain their original PK/value predicates across
+                            // transaction boundaries; conflicts are checked on the next Apply.
+                            if table.drafts.is_empty() {
+                                table.stale = true;
+                            }
+                            table.applied = false;
+                        }
                         tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Rolled back".into();
@@ -1544,6 +1731,10 @@ impl Workbench {
                         tab.result_id = None;
                     }
                     core::EventKind::Closed => {
+                        tab.routine_boundary = false;
+                        if let Some(table) = tab.table_data.as_mut() {
+                            table.stale = true;
+                        }
                         tab.connection_auth = None;
                         tab.close_when_idle = false;
                         tab.metadata_result_id = None;
@@ -1556,6 +1747,10 @@ impl Workbench {
                         };
                     }
                     core::EventKind::Failed(error) => {
+                        tab.routine_boundary = false;
+                        if let Some(results) = &mut tab.oracle_results {
+                            results.failed = true;
+                        }
                         if let Some(auth) = tab.connection_auth.take()
                             && core::authentication_rejected(&auth.profile, &error)
                         {
@@ -1572,6 +1767,9 @@ impl Workbench {
                             jdbc::ConnectionState::Broken | jdbc::ConnectionState::Closed
                         ) {
                             tab.worker = None;
+                            if let Some(table) = tab.table_data.as_mut() {
+                                table.stale = true;
+                            }
                         }
                     }
                     core::EventKind::CancelAcknowledged(_) => {}
@@ -1887,7 +2085,12 @@ impl Workbench {
             return ready
                 && tab.is_some_and(|tab| {
                     !tab.editor.read(cx).is_composing()
-                        && tab.state.transaction != jdbc::TransactionState::ManualFailed
+                        && tab.oracle_form.is_none()
+                        && tab.oracle_results.is_none()
+                        && !matches!(
+                            tab.state.transaction,
+                            jdbc::TransactionState::Unknown | jdbc::TransactionState::ManualFailed
+                        )
                 });
         }
         if action.as_any().is::<CancelQuery>() {
@@ -1901,14 +2104,24 @@ impl Workbench {
         if action.as_any().is::<Commit>() || action.as_any().is::<Rollback>() {
             return ready
                 && tab.is_some_and(|tab| {
-                    !matches!(
-                        tab.state.transaction,
-                        jdbc::TransactionState::AutoCommit | jdbc::TransactionState::Unknown
-                    )
+                    tab.oracle_results.is_none()
+                        && tab.oracle_form.is_none()
+                        && (tab.routine_boundary
+                            || !matches!(
+                                tab.state.transaction,
+                                jdbc::TransactionState::AutoCommit
+                                    | jdbc::TransactionState::Unknown
+                            ))
                 });
         }
         if action.as_any().is::<FetchNext>() {
-            return ready && tab.is_some_and(|tab| tab.result_id.is_some());
+            return ready
+                && tab.is_some_and(|tab| {
+                    tab.routine_has_page()
+                        || (tab.oracle_results.is_none()
+                            && tab.oracle_form.is_none()
+                            && tab.result_id.is_some())
+                });
         }
         if action.as_any().is::<Connect>() {
             return !connected
@@ -1919,7 +2132,9 @@ impl Workbench {
             return ready;
         }
         if action.as_any().is::<CopyResult>() {
-            return tab.is_some_and(|tab| !tab.grid.read(cx).delegate().buffer.rows().is_empty());
+            return tab
+                .and_then(QueryTab::visible_result_grid)
+                .is_some_and(|grid| !grid.read(cx).delegate().buffer.rows().is_empty());
         }
         if action.as_any().is::<EditConnection>() {
             return self.selected_profile.is_some() && !self.storage_busy;
@@ -1935,7 +2150,10 @@ impl Workbench {
 
     fn copy_grid_selection(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else { return };
-        let table = tab.grid.read(cx);
+        let Some(grid) = tab.visible_result_grid() else {
+            return;
+        };
+        let table = grid.read(cx);
         let TableSelection::Cell(row, column) = table.selection() else {
             self.copy_result(cx);
             return;
@@ -1953,7 +2171,10 @@ impl Workbench {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let table = tab.grid.read(cx);
+        let Some(grid) = tab.visible_result_grid() else {
+            return;
+        };
+        let table = grid.read(cx);
         let values = match table.delegate().selected_values(table.selection()) {
             Ok(values) => values,
             Err(error) => {
@@ -2136,6 +2357,9 @@ impl Workbench {
     }
 
     fn request_close_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm_cell_discard_before_close(id, true, window, cx) {
+            return;
+        }
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
             return;
         };
@@ -2229,6 +2453,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.confirm_cell_discard_before_close(id, close_tab, window, cx) {
+            return;
+        }
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
             return;
         };
@@ -2240,12 +2467,25 @@ impl Workbench {
             );
             return;
         }
+        if tab.oracle_results.is_some() && tab.worker.is_some() {
+            self.quitting = false;
+            self.message(
+                "Close the routine results before disconnecting this worksheet.",
+                true,
+                cx,
+            );
+            return;
+        }
         let needs_resolution = !matches!(
             tab.state.transaction,
             jdbc::TransactionState::AutoCommit | jdbc::TransactionState::ManualIdle
         );
         if needs_resolution {
-            let failed = tab.state.transaction == jdbc::TransactionState::ManualFailed;
+            let failed = !tab.routine_boundary
+                && matches!(
+                    tab.state.transaction,
+                    jdbc::TransactionState::ManualFailed | jdbc::TransactionState::Unknown
+                );
             let weak = cx.entity().downgrade();
             window.open_dialog(cx, move |dialog, _, _| {
                 let weak = weak.clone();
@@ -2883,6 +3123,8 @@ impl Workbench {
                         let columns_schema = schema.clone();
                         let pk_schema = schema.clone();
                         let pk_table = table.clone();
+                        let data_table = table.clone();
+                        let data_schema = schema.clone();
                         div()
                             .pl_3()
                             .py_1()
@@ -2935,6 +3177,24 @@ impl Workbench {
                                     .pl_5()
                                     .flex()
                                     .gap_1()
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "data-{data_table}"
+                                        )))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Open data")
+                                        .disabled(!connected)
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.open_table_data(
+                                                    data_schema.clone(),
+                                                    data_table.clone(),
+                                                    cx,
+                                                )
+                                            }),
+                                        ),
+                                    )
                                     .child(
                                         Button::new(SharedString::from(format!(
                                             "columns-{columns_table}"
@@ -3163,7 +3423,7 @@ impl Workbench {
             .child(div().flex().items_center().justify_between().child(div().text_2xl().font_semibold().child("Find action"))
                 .child(Button::new("commands-close").ghost().label("Close").on_click(cx.listener(|this, _, window, cx| { this.show_commands = false; this.focus_query(window, cx); cx.notify(); }))))
             .child(Input::new(&self.command_search).aria_label("Find an action"))
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child("DataGrip-inspired shortcuts · Editor find: Cmd/Ctrl+F · Undo: Cmd/Ctrl+Z"))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(if cfg!(target_os="macos") { "Editor: Cmd+F Find · Cmd+Z Undo · Option+Shift+Click add/remove cursor · Ctrl+G next occurrence" } else { "Editor: Ctrl+F Find · Ctrl+Z Undo · Alt+Shift+Click add/remove cursor · Alt+J next occurrence" }))
             .children(crate::actions::registry().into_iter().enumerate().filter(|(_, entry)| entry.name.to_lowercase().contains(&filter)).map(|(index, entry)| {
                 let action = entry.action;
                 let enabled = self.action_allowed(action().as_ref(), cx);
@@ -3174,6 +3434,7 @@ impl Workbench {
     }
 
     fn render_query(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let table_controls = self.render_table_controls(cx);
         let Some(tab) = self.active_tab() else {
             return div()
                 .size_full()
@@ -3200,6 +3461,9 @@ impl Workbench {
                 )
                 .into_any_element();
         };
+        if tab.oracle_form.is_some() || tab.oracle_results.is_some() {
+            return self.render_routine(cx);
+        }
         let connected = tab.worker.is_some();
         let busy = tab.busy;
         let c = &tab.capabilities;
@@ -3246,22 +3510,27 @@ impl Workbench {
             })
             .unwrap_or_else(|| "No connection selected".into());
         let transaction_label = match tab.state.transaction {
+            jdbc::TransactionState::AutoCommit if !supports_transactions => "Auto only",
             jdbc::TransactionState::AutoCommit => "Auto-commit",
             jdbc::TransactionState::ManualIdle => "Manual · idle",
             jdbc::TransactionState::ManualActive => "Manual · pending",
             jdbc::TransactionState::ManualFailed => "Manual · failed",
+            jdbc::TransactionState::Unknown if tab.routine_boundary => "Manual · routine boundary",
             jdbc::TransactionState::Unknown => "Transaction unknown",
         };
         let failed_transaction = tab.state.transaction == jdbc::TransactionState::ManualFailed;
+        let cannot_execute =
+            failed_transaction || tab.state.transaction == jdbc::TransactionState::Unknown;
         let oracle_manual = tab
             .profile
             .as_ref()
             .is_some_and(|p| p.dialect() == jdbc::SqlDialect::Oracle)
             && tab.state.transaction != jdbc::TransactionState::AutoCommit;
-        let manual = !matches!(
-            tab.state.transaction,
-            jdbc::TransactionState::AutoCommit | jdbc::TransactionState::Unknown
-        );
+        let manual = tab.routine_boundary
+            || !matches!(
+                tab.state.transaction,
+                jdbc::TransactionState::AutoCommit | jdbc::TransactionState::Unknown
+            );
         let range = editor.read(cx).selected_range();
         let scope = if range.is_empty() {
             "Document · one statement".into()
@@ -3296,10 +3565,15 @@ impl Workbench {
                     Button::new("disconnect-tab").ghost().small().label("Disconnect").disabled(busy).on_click(cx.listener(move |this, _, window, cx| this.disconnect_tab(tab_id, false, window, cx)))
                 } else { Button::new("connect-tab").small().primary().label("Connect").disabled(busy || self.selected_profile.is_none()).on_click(cx.listener(|this, _, window, cx| this.connect_current(window, cx))) }))
             .child(div().min_h_12().py_2().px_3().flex().flex_wrap().items_center().gap_2().border_b_1().border_color(cx.theme().border)
-                .child(Button::new("execute-query").primary().small().label("▶  Execute").tooltip(if cfg!(target_os="macos") { "Cmd+Enter · Run selected SQL or one statement" } else { "Ctrl+Enter · Run selected SQL or one statement" }).disabled(!connected || busy || failed_transaction || editor.read(cx).is_composing()).on_click(cx.listener(|this, _, _, cx| this.execute(cx))))
+                .child(Button::new("execute-query").primary().small().label("▶  Execute").tooltip(if cfg!(target_os="macos") { "Cmd+Enter · Run selected SQL or one statement" } else { "Ctrl+Enter · Run selected SQL or one statement" }).disabled(!connected || busy || cannot_execute || editor.read(cx).is_composing()).on_click(cx.listener(|this, _, _, cx| this.execute(cx))))
                 .child(Button::new("cancel-query").small().ghost().label("■  Cancel").disabled(!busy).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
                 .when(can_force, |el| el.child(Button::new("force-close").small().danger().label("Terminate session").on_click(cx.listener(|this, _, _, cx| this.force_close(cx)))))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(scope))
+                .when(tab.profile.as_ref().is_some_and(|p| p.dialect() == jdbc::SqlDialect::Oracle), |el| el.child(
+                    Button::new("oracle-call").small().ghost().label("Call routine…")
+                        .tooltip("Call an Oracle function or procedure and open its OUT results")
+                        .disabled(!connected || busy || tab.worksheet_capabilities.callable_ref_cursors != jdbc::Support::Supported || cannot_execute)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_routine(window, cx)))))
                 .child(Button::new("parameters-toggle").ghost().small().label(format!("Parameters ({parameter_count})")).on_click(cx.listener(|this, _, _, cx| { if let Some(tab) = this.active_tab_mut() { tab.show_parameters = !tab.show_parameters; } cx.notify(); })))
                 .child(div().flex_1())
                 .child(Button::new("session-capabilities").small().ghost().label("Capabilities").disabled(!connected).on_click(move |_, window, cx| { let text = capabilities.clone(); window.open_dialog(cx, move |dialog, _, _| dialog.title("Driver capabilities").child(div().text_sm().child("Supported / Unsupported / Unknown are driver reports, not a product compatibility certification.")).child(div().v_flex().gap_2().children(text.lines().map(|line| div().child(line.to_owned()))))); }))
@@ -3314,18 +3588,20 @@ impl Workbench {
                     .child(Select::new(&kind).w(px(175.)).small().accessibility_label("Parameter type"))
                     .child(Input::new(&value).small().flex_1())
                     .child(Button::new(("remove-parameter", index)).ghost().xsmall().label("Remove").disabled(busy).on_click(cx.listener(move |this, _, _, cx| { if let Some(tab) = this.active_tab_mut() && index < tab.parameters.len() { tab.parameters.remove(index); } cx.notify(); })))))))
+            .child(table_controls)
             .child(div().flex_1().min_h_0().child(v_resizable(("query-panes", tab_id))
                 .child(resizable_panel().size(px(300.)).size_range(px(140.)..px(1200.)).child(Editor::new(&editor).aria_label("SQL editor").size_full().text_size(px(self.preferences.editor_font_size))))
                 .child(resizable_panel().size_range(px(180.)..px(1200.)).child(div().v_flex().size_full()
                     .child(div().h_10().px_4().flex().items_center().gap_3().border_b_1().border_color(cx.theme().border).bg(cx.theme().muted.opacity(0.22))
                         .child(div().text_sm().font_semibold().child("Results"))
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("READ ONLY"))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(if tab.table_data.is_some() { "TABLE DATA" } else { "READ ONLY" }))
                         .child(div().flex_1())
                         .child(Button::new("inspect-cell").xsmall().ghost().label("Inspect cell").disabled(rows == 0).on_click(cx.listener(|this, _, window, cx| this.inspect_cell(window, cx))))
                         .child(Button::new("copy-result").xsmall().ghost().label("Copy selection").disabled(rows == 0).on_click(cx.listener(|this, _, _, cx| this.copy_result(cx))))
                         .child(Button::new("fetch-next").xsmall().label("Next page").disabled(!can_fetch).on_click(cx.listener(|this, _, _, cx| this.fetch_next(cx)))))
                     .child(div().flex_1().min_h_0()
                         .when(has_result, |el| el.key_context("ResultGrid")
+                            .on_action(cx.listener(|this, _: &EditTableCell, window, cx| this.edit_selected_cell(window, cx)))
                             .on_action(cx.listener(|this, _: &CopyGridSelection, _, cx| this.copy_grid_selection(cx)))
                             .child(DataTable::new(&grid)))
                         .when(!has_result, |el| el.child(div().size_full().v_flex().gap_2().items_center().justify_center().text_color(cx.theme().muted_foreground).child(div().text_lg().child("Your query results appear here")))))
@@ -3372,6 +3648,9 @@ impl Render for Workbench {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(|this, _: &ExecuteQuery, _, cx| this.execute(cx)))
+            .on_action(cx.listener(|this, _: &SelectNextOccurrence, window, cx| {
+                this.select_next_occurrence(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &CancelQuery, _, cx| this.cancel(cx)))
             .on_action(cx.listener(|this, _: &NewQuery, window, cx| this.new_tab(window, cx)))
             .on_action(cx.listener(|this, _: &CloseQuery, window, cx| {

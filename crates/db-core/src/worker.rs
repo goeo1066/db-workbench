@@ -14,6 +14,25 @@ use std::{
 static EPOCH: AtomicU64 = AtomicU64::new(1);
 
 pub enum Command {
+    CallOracle {
+        request: CallRequest,
+        options: ExecuteOptions,
+    },
+    FetchCall {
+        result_id: ResultId,
+        page_rows: u32,
+    },
+    CloseCallCursor(ResultId),
+    CloseCall(CallId),
+    LoadTable {
+        identity: crate::TableIdentity,
+        options: ExecuteOptions,
+    },
+    ApplyTable {
+        updates: Vec<crate::TableUpdate>,
+        refresh: crate::TableUpdate,
+        options: ExecuteOptions,
+    },
     Execute {
         sql: String,
         parameters: Vec<Parameter>,
@@ -38,8 +57,23 @@ pub enum Command {
     },
 }
 pub enum EventKind {
-    Connected { capabilities: Capabilities },
+    TableLoaded {
+        schema: crate::TableSchema,
+        result: QueryResult,
+    },
+    TableApplied {
+        outcome: ApplyOutcome,
+        refreshed: CoreResult<QueryResult>,
+    },
+    Connected {
+        capabilities: Capabilities,
+        worksheet: WorksheetCapabilities,
+    },
     Executed(QueryResult),
+    Called(CallResult),
+    CallPage(ResultId, Page),
+    CallCursorClosed(ResultId),
+    CallClosed,
     Fetched(Page),
     Metadata(QueryResult),
     AutoCommitChanged,
@@ -62,6 +96,9 @@ pub trait SessionBackend: Send {
     fn perform(&mut self, command: Command) -> CoreResult<EventKind>;
     fn state(&self) -> SessionState;
     fn capabilities(&self) -> Capabilities;
+    fn worksheet_capabilities(&self) -> WorksheetCapabilities {
+        WorksheetCapabilities::default()
+    }
     fn control(&self) -> Arc<dyn SessionControl>;
 }
 pub trait SessionControl: Send + Sync {
@@ -80,6 +117,7 @@ impl SessionControl for JdbcControl {
 struct JdbcBackend {
     session: Session,
     dialect: SqlDialect,
+    worksheet: WorksheetCapabilities,
     result: Option<ResultId>,
 }
 impl JdbcBackend {
@@ -98,9 +136,33 @@ impl JdbcBackend {
         };
     }
 }
+include!("table_backend.rs");
+
 impl SessionBackend for JdbcBackend {
     fn perform(&mut self, command: Command) -> CoreResult<EventKind> {
         Ok(match command {
+            Command::CallOracle { request, options } => {
+                self.clear_result()?;
+                EventKind::Called(self.session.call(&request, options)?)
+            }
+            Command::FetchCall {
+                result_id,
+                page_rows,
+            } => EventKind::CallPage(result_id, self.session.fetch_call(result_id, page_rows)?),
+            Command::CloseCallCursor(id) => {
+                self.session.close_call_cursor(id)?;
+                EventKind::CallCursorClosed(id)
+            }
+            Command::CloseCall(id) => {
+                self.session.close_call(id)?;
+                EventKind::CallClosed
+            }
+            Command::LoadTable { identity, options } => self.load_table(identity, options)?,
+            Command::ApplyTable {
+                updates,
+                refresh,
+                options,
+            } => self.apply_table(updates, refresh, options)?,
             Command::Execute {
                 sql,
                 parameters,
@@ -163,6 +225,9 @@ impl SessionBackend for JdbcBackend {
     fn capabilities(&self) -> Capabilities {
         self.session.capabilities().clone()
     }
+    fn worksheet_capabilities(&self) -> WorksheetCapabilities {
+        self.worksheet.clone()
+    }
     fn control(&self) -> Arc<dyn SessionControl> {
         Arc::new(JdbcControl(self.session.cancellation_handle()))
     }
@@ -192,9 +257,16 @@ impl ConnectionWorker {
         Self::spawn(
             move || {
                 let (driver, options) = profile.connection_options(credentials.expose())?;
-                let session = Session::connect(runtime, driver, options)?;
+                let mut session = Session::connect_with_mode(
+                    runtime,
+                    driver,
+                    options,
+                    TransactionMode::ManualWhenSupported,
+                )?;
+                let worksheet = session.worksheet_capabilities()?;
                 Ok(Box::new(JdbcBackend {
                     dialect: profile.dialect(),
+                    worksheet,
                     session,
                     result: None,
                 }) as Box<dyn SessionBackend>)
@@ -269,6 +341,7 @@ impl ConnectionWorker {
                     state: backend.state(),
                     kind: EventKind::Connected {
                         capabilities: backend.capabilities(),
+                        worksheet: backend.worksheet_capabilities(),
                     },
                 })
                 .is_err()

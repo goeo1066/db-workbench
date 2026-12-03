@@ -29,10 +29,14 @@ def collect(root, destination, target):
     index = []
     for identity in sorted(reached, key=lambda i: (packages[i]["name"], packages[i]["version"])):
         package = packages[identity]
-        if not package.get("source"):
-            continue
         source = Path(package["manifest_path"]).parent
+        vendored = source.resolve().is_relative_to((Path(root) / "vendor").resolve())
+        if not package.get("source") and not vendored:
+            continue
+        source_identity = package.get("source") or "vendored+" + source.resolve().relative_to(Path(root).resolve()).as_posix()
         paths = {p for p in source.iterdir() if p.name.upper().startswith(("LICEN", "COPYING", "NOTICE", "COPYRIGHT", "UNLICENSE", "OFL"))}
+        if vendored:
+            paths.add(source / "PATCHES.md")
         if package.get("license_file"):
             paths.add(source / package["license_file"])
         # Include licenses for embedded asset collections or native libraries when shipped in the crate.
@@ -49,7 +53,7 @@ def collect(root, destination, target):
                 digest=hashlib.sha256(payload).hexdigest()
                 (papers / (digest+".txt")).write_bytes(payload)
                 refs.append({"source_path":path.relative_to(source).as_posix(),"file":"texts/"+digest+".txt"})
-        index.append({"crate":package["name"],"version":package["version"],"license":package.get("license"),"source":package["source"],"repository":package.get("repository"),"authors":package.get("authors",[]),"notices":refs})
+        index.append({"crate":package["name"],"version":package["version"],"license":package.get("license"),"source":source_identity,"repository":package.get("repository"),"authors":package.get("authors",[]),"notices":refs})
     (destination / "index.json").write_text(json.dumps({"target":target,"dependencies":index},indent=2)+"\n",encoding="utf-8")
     lines=["# Rust dependencies", "", "The following crates are used to build this native executable. Links identify the exact source version. The texts directory contains license and attribution files included in those source packages.", ""]
     for entry in index:

@@ -73,6 +73,17 @@ async fn ready_fixture(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
     .await
 }
 
+async fn finish_read_transaction(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), String> {
+    let tx = h.update(cx, |view, _, _| view.active_tab().unwrap().state.transaction)?;
+    if matches!(tx, jdbc::TransactionState::ManualActive | jdbc::TransactionState::ManualFailed) {
+        h.action(cx, Rollback).await?;
+        h.wait(cx, "finish fixture transaction", |view, _| {
+            view.active_tab().is_some_and(|tab| !tab.busy && tab.state.transaction == jdbc::TransactionState::ManualIdle)
+        }).await?;
+    }
+    Ok(())
+}
+
 async fn lock_value(
     h: &NativeHarness,
     cx: &mut AsyncApp,
@@ -126,11 +137,7 @@ async fn postgres_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
     };
     // Transaction-level advisory locks make live ownership observable without creating shared tables.
     let check_lock = format!("SELECT pg_try_advisory_xact_lock(1739448291, {pid})");
-    h.update(cx, |view, window, cx| view.toggle_auto_commit(window, cx))?;
-    h.wait(cx, "manual mode", |view, _| {
-        view.active_tab().unwrap().state.transaction == jdbc::TransactionState::ManualIdle
-    })
-    .await?;
+    require(h.update(cx, |view, _, _| view.active_tab().unwrap().state.transaction == jdbc::TransactionState::ManualActive)?, "PostgreSQL worksheet did not start in manual mode")?;
     lock_value(h, cx, &check_lock, true).await?;
     h.action(cx, NewQuery).await?;
     submit_fixture_password(h, cx, correct.expose()).await?;
@@ -162,12 +169,14 @@ async fn postgres_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
         !tab.busy && tab.error && tab.state.connection == jdbc::ConnectionState::Ready
     })
     .await?;
+    finish_read_transaction(h, cx).await?;
     h.sql(cx, "SELECT 1").await?;
     require(
         h.rows(cx)? == vec![vec![jdbc::Value::Int32(1)]],
         "Worksheet was not reusable after cancellation",
     )?;
     for index in 0..2 {
+        finish_read_transaction(h, cx).await?;
         h.action(cx, Disconnect).await?;
         h.wait(cx, "worksheet disconnected", |view, _| {
             let tab = view.active_tab().unwrap();

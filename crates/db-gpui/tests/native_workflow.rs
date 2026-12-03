@@ -14,13 +14,17 @@ mod sql_file;
 mod app {
     include!("../src/app.rs");
     include!("support/native_driver.rs");
+    include!("support/multicaret.rs");
+    include!("support/multicaret_soak.rs");
     include!("support/stability.rs");
     include!("support/recovery_retry.rs");
     include!("support/postgres.rs");
+    include!("support/routine_panel.rs");
     include!("support/remembered.rs");
     include!("support/driver_catalog.rs");
 
     include!("support/grid_driver.rs");
+    include!("support/table_data_driver.rs");
 }
 fn main() {
     app::native_test_main();

@@ -1,6 +1,6 @@
 # SQL 워크시트 편집과 Oracle 커서 결과 기획
 
-이 문서는 다음 개발판의 설계와 인수 시험이다. 기준 제품은 DB Workbench `v0.1.0-alpha.6`과 앱이 고정한 JDBC for Rust `eb147d5`이다. 네 기능 모두 구현 및 인수 시험 대기 상태다. [제품 목표](01-goals-and-tests.md) · [현재 배포판](https://github.com/goeo1066/db-workbench/releases/tag/v0.1.0-alpha.6) · [JDBC 계약과 시험](https://github.com/goeo1066/jdbc-for-rust/blob/develop/docs/WORKSHEET-JDBC-PLAN.ko.md)
+DB Workbench `v0.1.0-alpha.6`과 JDBC for Rust `eb147d5`에서 출발해 네 기능의 동작과 인수 시험을 정의했다. alpha.7 개발판의 구현 결과와 남은 시험은 [기능별 검수 기록](04-acceptance-review.md)에 기록한다. [제품 목표](01-goals-and-tests.md) · [현재 배포판](https://github.com/goeo1066/db-workbench/releases/tag/v0.1.0-alpha.6) · [JDBC 계약과 시험](https://github.com/goeo1066/jdbc-for-rust/blob/develop/docs/WORKSHEET-JDBC-PLAN.ko.md)
 
 ## 배포판에서 출발하는 지점
 
@@ -47,7 +47,7 @@
 
 ## 인수 시험
 
-모든 행의 현재 상태는 **NOT_RUN**이다. 실데이터를 바꾸는 시험은 전용 스키마와 고정 fixture로 수행한다. 결과에는 앱·런타임 리비전, OS/아키텍처, 서버 및 JAR 버전과 해시, 기대/실제 결과를 기록한다. 응답 불명 시험에서 관찰용 연결의 결과는 별도로 기록한다.
+아래 표는 판정 기준이며, 각 시험의 실행 결과는 [기능별 검수 기록](04-acceptance-review.md)에서 확인할 수 있다. 실데이터를 바꾸는 시험은 전용 스키마와 고정 fixture로 수행한다. 결과에는 앱·런타임 리비전, OS/아키텍처, 서버 및 JAR 버전과 해시, 기대/실제 결과를 기록한다. 응답 불명 시험에서 관찰용 연결의 결과는 별도로 기록한다.
 
 | 목표 | 재현 절차 | 합격 조건 |
 |---|---|---|
