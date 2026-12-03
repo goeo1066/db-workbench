@@ -55,12 +55,15 @@ impl NativeHarness {
     }
 }
 
-async fn hosted_copy(h: &NativeHarness, cx: &mut AsyncApp, expected: &str) -> Result<(), String> {
+async fn hosted_copy(h: &NativeHarness, cx: &mut AsyncApp, chord: &str, expected: &str) -> Result<(), String> {
     require(
         hosted_runner(),
         "Clipboard access is restricted to hosted CI",
     )?;
-    h.action(cx, CopyResult).await?;
+    h.update(cx, |_, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("fixture before copy".into()));
+    })?;
+    h.key_chord(cx, chord).await?;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let copied = h.update(cx, |_, _, cx| {
@@ -237,7 +240,7 @@ async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
         "PASS 80-column/1000-row virtual ranges {initial:?} -> {moved:?}, scroll/key navigation, focus and row-cap guard"
     );
 
-    h.sql(cx, "SELECT NULL AS missing, '' AS empty_text, replace(hex(zeroblob(6000)), '0', 'x') AS long_text, '한글' AS unicode_text").await?;
+    h.sql(cx, "SELECT NULL AS missing, '' AS empty_text, replace(hex(zeroblob(6000)), '0', 'x') AS long_text, '한글' || char(9) || '\"값\"' || char(10) || '끝' AS unicode_text").await?;
     h.frame(cx)?;
     let long = "x".repeat(12000);
     require(h.update(cx, |view, _, cx| {
@@ -264,18 +267,21 @@ async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
         point(bounds.origin.x + px(450.), bounds.origin.y + px(12.)),
     )
     .await?;
-    require(
-        h.update(cx, |view, _, cx| {
-            matches!(
-                view.active_tab().unwrap().grid.read(cx).selection(),
-                TableSelection::Cell(0, 2)
-            )
-        })?,
-        "Native mouse event did not select the long-value cell",
-    )?;
+    let (selection, focused, copy_bound) = h.update(cx, |view, window, cx| {
+        let grid = &view.active_tab().unwrap().grid;
+        let focus = grid.focus_handle(cx);
+        (grid.read(cx).selection(), focus.is_focused(window),
+         !window.bindings_for_action_in(&CopyGridSelection, &focus).is_empty())
+    })?;
+    require(selection == TableSelection::Cell(0, 2), "Click did not select the long-value cell")?;
+    require(focused, "Clicking the cell kept keyboard focus outside the grid")?;
+    require(copy_bound, "Focused grid has no standard copy binding")?;
     if hosted_runner() {
-        hosted_copy(h, cx, &long).await?;
-        println!("PASS actual hosted clipboard full long-cell copy");
+        let primary_copy = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
+        hosted_copy(h, cx, "ctrl-c", &long).await?;
+        h.key_chord(cx, "right").await?;
+        hosted_copy(h, cx, primary_copy, "한글\t\"값\"\n끝").await?;
+        println!("PASS grid click and copy keystrokes copy full and multiline cell values");
         h.mouse_click(
             cx,
             point(bounds.origin.x + px(5.), bounds.origin.y + px(12.)),
@@ -290,9 +296,19 @@ async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
             })?,
             "Native row-header mouse event did not select row zero",
         )?;
-        hosted_copy(h, cx, &format!("\\N\t\"\"\t{long}\t한글")).await?;
+        let row = format!("\\N\t\"\"\t{long}\t\"한글\t\"\"값\"\"\n끝\"");
+        hosted_copy(h, cx, primary_copy, &row).await?;
+        let tsv_copy = if cfg!(target_os = "macos") { "cmd-shift-c" } else { "ctrl-shift-c" };
+        hosted_copy(h, cx, tsv_copy, &row).await?;
+        h.update(cx, |view, window, cx| {
+            view.focus_query(window, cx);
+            view.active_tab().unwrap().editor.update(cx, |editor, cx| {
+                editor.set_selected_range(0..6, cx);
+            });
+        })?;
+        hosted_copy(h, cx, primary_copy, "SELECT").await?;
         println!(
-            "PASS actual hosted clipboard cell/row copy preserves full text, NULL and empty fields"
+            "PASS grid row TSV and focused SQL editor copy through real clipboard"
         );
     } else {
         println!(
