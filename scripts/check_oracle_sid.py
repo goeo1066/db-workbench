@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
+from prepare_jdbc_dependencies import ORACLE, fetch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,7 +32,7 @@ def main():
     parser.add_argument("--library-repo", type=Path, required=True)
     library = parser.parse_args().library_repo.resolve()
     sys.path.insert(0, str(library / "scripts"))
-    from check_oracle_free import IMAGE, DRIVER, DIGEST, build_client_runtime
+    from check_oracle_free import IMAGE, DIGEST, build_client_runtime
 
     password = "SidAa3" + secrets.token_hex(18)
     env = dict(os.environ, ORACLE_PWD=password)
@@ -42,7 +42,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="oracle-sid-") as directory:
         java = build_client_runtime(env["JAVA_HOME"], directory)
         jar = Path(directory) / "ojdbc17.jar"
-        urllib.request.urlretrieve(DRIVER, jar)
+        verified = fetch(ORACLE, library / "target/drivers" / Path(ORACLE[0]).name)
+        jar.write_bytes(verified.read_bytes())
         if hashlib.sha256(jar.read_bytes()).hexdigest() != DIGEST:
             raise ValueError("Oracle driver checksum mismatch")
 

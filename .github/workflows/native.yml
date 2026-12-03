@@ -48,6 +48,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            jdbc-for-rust/target/worker/lib
+            jdbc-for-rust/target/drivers
+          key: jdbc-native-maven-v1-${{ hashFiles('db-workbench/scripts/prepare_jdbc_dependencies.py') }}
+      - name: Preflight checksum-pinned Maven dependencies
+        run: python scripts/prepare_jdbc_dependencies.py --library-repo ../jdbc-for-rust --scope native
       - name: Install pinned Rust toolchain
         shell: bash
         run: |
