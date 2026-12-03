@@ -10,16 +10,23 @@ fn remembered_profile() -> Result<Profile, String> {
     Ok(profiles[0].clone())
 }
 fn cleanup_remembered() -> Result<(), String> {
-    if Store::open_default()
+    let profiles = Store::open_default()
         .and_then(|store| store.profiles())
-        .map_err(|e| e.to_string())?
-        .is_empty()
-    {
-        return Ok(());
+        .map_err(|e| e.to_string())?;
+    for profile in profiles {
+        require(
+            matches!(
+                profile.name.as_str(),
+                "Remembered login synthetic fixture" | "Offline save synthetic fixture"
+            ),
+            "Unexpected profile during synthetic cleanup",
+        )?;
+        core::SecretStore::delete(&NativeSecrets, &profile.credential_key())
+            .map_err(|e| e.to_string())?;
     }
-    let profile = remembered_profile()?;
-    core::SecretStore::delete(&NativeSecrets, &profile.credential_key()).map_err(|e| e.to_string())
+    Ok(())
 }
+
 fn seed_stale_remembered() -> Result<(), String> {
     let profile = remembered_profile()?;
     core::SecretStore::set(
@@ -194,7 +201,7 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
             .execute_batch("ROLLBACK")
             .map_err(|e| e.to_string())?;
         h.update(cx, |view, window, cx| view.save_connection(window, cx))?;
-        h.wait(cx, "verified profile saved", |view, _| {
+        h.wait(cx, "profile and explicit password saved", |view, _| {
             !view.storage_busy && view.form.is_none() && view.profiles.len() == 1
         })
         .await?;
@@ -264,6 +271,38 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
         disconnected_fixture(h, cx).await?;
         println!(
             "PASS remembered-store-failure: successful DB session and existing OS credential survive injected save failure"
+        );
+    } else if phase == "remembered-offline-save" {
+        let mut profile = postgres_fixture_profile()?;
+        profile.name = "Offline save synthetic fixture".into();
+        profile.jdbc_url = "jdbc:postgresql://127.0.0.1:1/offline_fixture".into();
+        profile.secret_policy = SecretPolicy::OsStore;
+        let key = profile.credential_key();
+        h.action(cx, NewConnection).await?;
+        h.update(cx, |view, window, cx| {
+            view.form = Some(ConnectionForm::new(profile, window, cx));
+            view.form
+                .as_ref()
+                .unwrap()
+                .password
+                .update(cx, |field, cx| {
+                    field.set_value("explicit-offline-fixture-password", window, cx)
+                });
+            view.save_connection(window, cx);
+        })?;
+        h.wait(cx, "offline profile saved without a database", |view, _| {
+            !view.storage_busy && view.form.is_none() && view.profiles.len() == 2
+        })
+        .await?;
+        let saved = core::SecretStore::get(&NativeSecrets, &key)
+            .map_err(|e| e.to_string())?
+            .ok_or("Explicit offline password not saved")?;
+        require(
+            saved.expose() == "explicit-offline-fixture-password",
+            "Offline Save changed the explicit password",
+        )?;
+        println!(
+            "PASS remembered-offline-save: explicit profile and password saved without database authentication"
         );
     } else {
         return Err("Unknown remembered phase".into());

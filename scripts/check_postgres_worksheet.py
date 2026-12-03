@@ -56,7 +56,7 @@ def run(runtime: Path, executable: Path | None, report: Path | None):
         ])
         phases = []
         try:
-            for phase in ("remembered-form", "remembered-restart", "remembered-stale", "remembered-restart", "remembered-store-failure"):
+            for phase in ("remembered-form", "remembered-restart", "remembered-stale", "remembered-restart", "remembered-store-failure", "remembered-offline-save"):
                 marker = Path(isolated) / (phase + ".done")
                 marker.unlink(missing_ok=True)
                 process = subprocess.run(command + ["--phase", phase], cwd=ROOT, env=env,
