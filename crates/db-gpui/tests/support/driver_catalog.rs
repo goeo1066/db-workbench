@@ -50,6 +50,11 @@ async fn catalog_connect_profile(
     })?;
     h.action(cx, NewQuery).await?;
     automatic_remembered_connect(h, cx).await?;
+    h.sql(cx, "SELECT current_user::text").await?;
+    require(
+        h.rows(cx)? == vec![vec![jdbc::Value::Text(profile.username.clone())]],
+        "Catalog profile authenticated as another database account",
+    )?;
     disconnected_fixture(h, cx).await
 }
 
@@ -111,7 +116,22 @@ async fn catalog_create_profile(
     driver: &core::DriverDefinition,
     select: bool,
 ) -> Result<(), String> {
-    let base = postgres_fixture_profile()?;
+    let mut base = postgres_fixture_profile()?;
+    let mut password = fixture_var("JDBC_TEST_PASSWORD")?;
+    if label == "B" {
+        match (
+            std::env::var("JDBC_TEST_SECOND_USER"),
+            std::env::var("JDBC_TEST_SECOND_PASSWORD"),
+        ) {
+            (Ok(user), Ok(secret)) => {
+                require(user != base.username, "Second fixture account must differ")?;
+                base.username = user;
+                password = secret;
+            }
+            (Err(_), Err(_)) => {}
+            _ => return Err("Supply both second-account fixture variables".into()),
+        }
+    }
     h.action(cx, NewConnection).await?;
     h.wait(cx, "new connection defaults loaded", |v, _| {
         !v.driver_loading
@@ -150,9 +170,8 @@ async fn catalog_create_profile(
                     cx,
                 )
             });
-            f.password.update(cx, |i, cx| {
-                i.set_value(fixture_var("JDBC_TEST_PASSWORD").unwrap(), window, cx)
-            });
+            f.password
+                .update(cx, |i, cx| i.set_value(&password, window, cx));
             f.secret_policy = SecretPolicy::OsStore;
         } else {
             f.secret_policy = SecretPolicy::Never;
