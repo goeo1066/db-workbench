@@ -212,8 +212,13 @@ impl Profile {
                 })?;
                 let network = if let Some(tail) = tail.strip_prefix("//") {
                     format!("tcp://{tail}")
-                } else {
+                } else if tail.starts_with("tcp://") || tail.starts_with("tcps://") {
                     tail.to_owned()
+                } else {
+                    let sid = crate::NetworkEndpoint::from_profile(self).ok_or_else(|| {
+                        validation("Enter an Oracle TCP host:port:SID or TCP/TCPS service URL")
+                    })?;
+                    format!("tcp://{}:{}/{}", sid.host, sid.port, sid.database)
                 };
                 let url = url::Url::parse(&network)
                     .map_err(|_| validation("Enter an Oracle TCP or TCPS host and service name"))?;

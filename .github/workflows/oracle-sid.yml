@@ -1,0 +1,49 @@
+name: Oracle SID profile integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'codex/feature/oracle-sid-live']
+    paths:
+      - 'crates/db-core/src/endpoint.rs'
+      - 'crates/db-core/src/profile.rs'
+      - 'crates/db-core/tests/oracle_sid.rs'
+      - 'scripts/check_oracle_sid.py'
+      - '.github/workflows/oracle-sid.yml'
+permissions:
+  contents: read
+jobs:
+  oracle-sid:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: db-workbench
+      - uses: actions/checkout@v4
+        with:
+          repository: goeo1066/jdbc-for-rust
+          ref: eb147d5aa73fd41b47de2e5fc25a7c75c7a7f8c6
+          path: jdbc-for-rust
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare pinned worker and Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          python3 jdbc-for-rust/scripts/build-worker.py --output jdbc-for-rust/target/worker
+      - name: Verify actual SID and service profiles against disposable Oracle
+        working-directory: db-workbench
+        run: python3 scripts/check_oracle_sid.py --library-repo ../jdbc-for-rust
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oracle-sid-profile-evidence
+          path: db-workbench/target/platform-evidence/oracle-sid.json
+          if-no-files-found: warn
