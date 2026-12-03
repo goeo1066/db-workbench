@@ -26,7 +26,7 @@ fn cleanup_remembered() -> Result<(), String> {
             }) && key.starts_with(&format!("{profile_id}:")),
             "Unexpected relocation cleanup key",
         )?;
-        core::SecretStore::delete(&NativeSecrets, &key).map_err(|e| e.to_string())?;
+        core::SecretStore::delete(&NativeSecrets, key).map_err(|e| e.to_string())?;
     }
     for profile in profiles {
         require(
