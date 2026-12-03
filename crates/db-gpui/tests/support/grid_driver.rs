@@ -80,7 +80,7 @@ async fn hosted_copy(h: &NativeHarness, cx: &mut AsyncApp, expected: &str) -> Re
 
 async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), String> {
     use gpui_kit::component::table::TableDelegate;
-    h.update(cx, |_, window, _| window.resize(size(px(900.), px(850.))))?;
+    h.update(cx, |_, window, _| window.resize(size(px(900.), px(640.))))?;
     h.frame(cx)?;
     let columns = (0..80)
         .map(|column| format!("i * 1000 + {column} AS c{column}"))
@@ -135,6 +135,21 @@ async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
         )
     })?;
     println!("MEASURE initial virtual ranges: {initial:?}");
+    let geometry = h.update(cx, |view, window, cx| {
+        let table = view.active_tab().unwrap().grid.read(cx);
+        format!("window={:?}, viewport={:?}, visible={:?}, grid={:?}", window.bounds(), window.viewport_size(), window.fully_visible_bounds(), table.vertical_scroll_handle.0.borrow().base_handle.bounds())
+    })?;
+    println!("MEASURE native grid geometry: {geometry}");
+    if hosted_runner() && (initial.0.is_empty() || initial.1.is_empty()) {
+        let output = PathBuf::from(std::env::var_os("DB_WORKBENCH_STATE_DIR").unwrap()).join("layout-diagnostic.png");
+        let result = cx.background_spawn(async move {
+            std::process::Command::new("python")
+                .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/capture_window.py"))
+                .arg(std::process::id().to_string()).arg(output).output()
+        }).await;
+        if let Ok(result) = result { println!("CAPTURE layout diagnostic: {} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr)); }
+    }
+
     require(
         !initial.0.is_empty()
             && initial.0.len() < 1000

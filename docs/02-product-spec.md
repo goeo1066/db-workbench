@@ -328,3 +328,5 @@ T-23 캡처 상세: 별도 integration helper가 macOS owner-PID로 찾은 windo
 비동기 닫기 승인에는 현재 SQL revision을 함께 기록한다. worker 종료까지 SQL revision이 바뀌면 연결 정리는 마치되 탭 제거와 복구초안 삭제를 취소한다. SQL은 계속 편집 가능하며 새 변경을 버리려면 다시 명시 닫기 확인을 거쳐야 한다.
 
 좁은 창에서는 SQL toolbar가 여러 줄로 감싸지며 고정 높이로 버튼을 잘라내지 않는다. TitleBar 공식 window options를 제품과 native fixture에 동일 적용하고 Windows window_control_area와 macOS native close는 기존 on_window_should_close → request_quit 확인 흐름을 유지한다. SQLite에는 Local file/In-memory를 표시하며 TLS는 네트워크 설정에만 붙인다. 공개 화면 예시는 테스트 전용 합성 데이터의 다중 행 JOIN/집계 실제 결과를 사용한다.
+
+최소 창 900×640에서도 결과 pane은 최소180px을 보장하며 SQL editor 최소140px과 함께 줄어든 공간을 나눈다. 검증 fixture의 최소 창 옵션도 제품과 같아야 하며, hosted 가시 범위가 비면 실제 geometry/창 캡처로 조사하고 검사 합격으로 전환하지 않는다.
