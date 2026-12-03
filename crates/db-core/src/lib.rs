@@ -8,6 +8,7 @@ mod runtime;
 mod secrets;
 mod store;
 mod worker;
+mod worksheet_sql;
 pub use profile::*;
 pub use results::*;
 pub use runtime::*;
