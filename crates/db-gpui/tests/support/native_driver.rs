@@ -818,6 +818,15 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
 pub fn native_test_main() {
     let phase = std::env::args().skip_while(|arg| arg != "--phase").nth(1);
     if let Some(phase) = phase {
+        // Test phases may be occluded on a locked/off-display host. Disable App
+        // Nap only for this fixture process; allow system idle sleep and never
+        // request a display wake. Process exit releases the activity token.
+        #[cfg(target_os = "macos")]
+        let _native_activity = objc2_foundation::NSProcessInfo::processInfo()
+            .beginActivityWithOptions_reason(
+                objc2_foundation::NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+                &objc2_foundation::NSString::from_str("Native UI acceptance fixture"),
+            );
         if phase == "flow" {
             let prefs = Preferences {
                 recovery_enabled: true,
@@ -849,10 +858,10 @@ pub fn native_test_main() {
                         focus: true,
                         titlebar: Some(TitlebarOptions {
                             title: Some("DB Workbench · automated SQLite fixtures".into()),
-                            ..Default::default()
+                            ..TitleBar::title_bar_options()
                         }),
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        ..Default::default()
+                        ..TitleBar::window_options()
                     },
                     cx,
                     |window, cx| cx.new(|cx| Workbench::new(window, cx)),

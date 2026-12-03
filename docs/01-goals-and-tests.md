@@ -281,3 +281,5 @@ T-23 시각 검수 추가: 하단 연결 설명은 현재 워크시트 프로필
 복구 무결성 재검토: SQL Discard 선택 뒤 트랜잭션 닫기를 취소하면 열린 탭과 마지막 복구 체크포인트가 모두 남아야 한다. 실제 SQLite manual-failed session에서 체크포인트 저장→닫기→Keep session→Store 원문 보존을 합격 조건으로 추가한다.
 
 닫기 중 새 SQL 보존 합격 조건: 실제 rollback-close 승인 직후 editor 변경 이벤트가 발생하면 DB 연결 종료 후에도 새 원문과 dirty 상태를 가진 탭이 남아야 한다. 수정 전 fixture는 새 SQL 소실 FAIL을 재현했다.
+
+T-23 시각 회귀 범위: 1044px 및 900px 창에서 실행/취소/commit/rollback가 잘리지 않고 도달 가능해야 한다. 실제 창의 밝음/어두움 테마에서 결과 헤더가 읽혀야 하며 native/custom titlebar 제어 중복이 없어야 한다. Windows custom X도 미저장 확인을 거친다.

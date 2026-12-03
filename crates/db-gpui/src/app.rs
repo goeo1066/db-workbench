@@ -2604,17 +2604,15 @@ impl Workbench {
             .profile
             .as_ref()
             .map(|profile| {
-                format!(
-                    "{} / {} · TLS {} · session {}",
-                    profile.name,
-                    profile.username,
-                    match profile.dialect() {
-                        jdbc::SqlDialect::PostgreSql => profile.ssl_mode(),
-                        jdbc::SqlDialect::SQLite => "local file".into(),
-                        _ => "driver-specific".into(),
-                    },
-                    tab.id
-                )
+                let transport = match profile.dialect() {
+                    jdbc::SqlDialect::PostgreSql => format!("TLS {}", profile.ssl_mode()),
+                    jdbc::SqlDialect::SQLite if profile.jdbc_url.contains(":memory:") => "In-memory".into(),
+                    jdbc::SqlDialect::SQLite => "Local file".into(),
+                    jdbc::SqlDialect::Oracle if profile.jdbc_url.to_ascii_lowercase().contains("tcps:") => "TLS".into(),
+                    _ => "Driver connection".into(),
+                };
+                let user = if profile.username.is_empty() { String::new() } else { format!(" / {}", profile.username) };
+                format!("{}{user} · {transport} · session {}", profile.name, tab.id)
             })
             .unwrap_or_else(|| "No connection selected".into());
         let transaction_label = match tab.state.transaction {
@@ -2663,11 +2661,11 @@ impl Workbench {
             .when(failed_transaction, |el| el.child(div().px_4().py_2().bg(cx.theme().danger.opacity(0.12)).text_color(cx.theme().danger).text_sm().child("Roll back to continue · execution, metadata and commit are blocked for this failed transaction")))
             .when(tab.dirty, |el| el.child(div().px_4().py_1().flex().items_center().justify_between().bg(cx.theme().muted).child(div().text_xs().child(if !self.preferences.recovery_enabled { "Unsaved SQL is in memory only · Enable crash recovery in Settings" } else if self.recovery_session.is_none() { "Recovery unavailable · Save SQL files explicitly" } else if tab.recovery_failed { "Recovery write failed · Save this SQL file explicitly" } else if tab.persisted_revision == tab.recovery_revision { "Recovery draft saved locally in plaintext · 7-day retention" } else { "Recovery enabled · Waiting for draft save" })).child(Button::new("recovery-settings").ghost().xsmall().label("Recovery settings").on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))))))
             .child(div().h_11().px_4().flex().items_center().justify_between().border_b_1().border_color(cx.theme().border)
-                .child(div().flex().items_center().gap_2().child(div().size_2().rounded_full().bg(if connected { cx.theme().primary } else { cx.theme().muted_foreground })).child(div().text_sm().font_medium().child(profile_label)))
+                .child(div().flex_1().min_w_0().flex().items_center().gap_2().child(div().size_2().rounded_full().bg(if connected { cx.theme().primary } else { cx.theme().muted_foreground })).child(div().min_w_0().truncate().text_sm().font_medium().child(profile_label)))
                 .child(if connected {
                     Button::new("disconnect-tab").ghost().small().label("Disconnect").disabled(busy).on_click(cx.listener(move |this, _, window, cx| this.disconnect_tab(tab_id, false, window, cx)))
                 } else { Button::new("connect-tab").small().primary().label("Connect").disabled(busy || self.selected_profile.is_none()).on_click(cx.listener(|this, _, window, cx| this.connect_current(window, cx))) }))
-            .child(div().h_12().px_3().flex().items_center().gap_2().border_b_1().border_color(cx.theme().border)
+            .child(div().min_h_12().py_2().px_3().flex().flex_wrap().items_center().gap_2().border_b_1().border_color(cx.theme().border)
                 .child(Button::new("execute-query").primary().small().label("▶  Execute").tooltip(if cfg!(target_os="macos") { "Cmd+Enter · Run selected SQL or one statement" } else { "Ctrl+Enter · Run selected SQL or one statement" }).disabled(!connected || busy || failed_transaction || editor.read(cx).is_composing()).on_click(cx.listener(|this, _, _, cx| this.execute(cx))))
                 .child(Button::new("cancel-query").small().ghost().label("■  Cancel").disabled(!busy).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
                 .when(can_force, |el| el.child(Button::new("force-close").small().danger().label("Terminate session").on_click(cx.listener(|this, _, _, cx| this.force_close(cx)))))

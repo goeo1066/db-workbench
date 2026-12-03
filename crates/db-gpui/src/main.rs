@@ -69,11 +69,10 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("DB Workbench".into()),
-                    appears_transparent: true,
-                    ..Default::default()
+                    ..gpui_kit::component::TitleBar::title_bar_options()
                 }),
                 window_min_size: Some(size(px(900.), px(640.))),
-                ..Default::default()
+                ..gpui_kit::component::TitleBar::window_options()
             };
             match gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| Workbench::new(window, cx))

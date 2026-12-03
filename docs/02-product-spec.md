@@ -326,3 +326,5 @@ T-23 캡처 상세: 별도 integration helper가 macOS owner-PID로 찾은 windo
 닫기 원자성 수정: SQL 변경 확인과 DB 트랜잭션 확인은 별개 단계다. 복구초안 삭제는 실제 탭 제거가 확정된 시점에만 큐잉한다. busy로 닫기 거부, 트랜잭션 확인 취소, rollback/commit/close 실패는 초안을 삭제하지 않는다. 명시 SQL 파일 저장 성공은 파일에 복사본이 있으므로 별도 초안 정리 정책을 유지한다.
 
 비동기 닫기 승인에는 현재 SQL revision을 함께 기록한다. worker 종료까지 SQL revision이 바뀌면 연결 정리는 마치되 탭 제거와 복구초안 삭제를 취소한다. SQL은 계속 편집 가능하며 새 변경을 버리려면 다시 명시 닫기 확인을 거쳐야 한다.
+
+좁은 창에서는 SQL toolbar가 여러 줄로 감싸지며 고정 높이로 버튼을 잘라내지 않는다. TitleBar 공식 window options를 제품과 native fixture에 동일 적용하고 Windows window_control_area와 macOS native close는 기존 on_window_should_close → request_quit 확인 흐름을 유지한다. SQLite에는 Local file/In-memory를 표시하며 TLS는 네트워크 설정에만 붙인다. 공개 화면 예시는 테스트 전용 합성 데이터의 다중 행 JOIN/집계 실제 결과를 사용한다.
