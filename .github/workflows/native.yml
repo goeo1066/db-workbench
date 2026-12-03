@@ -14,7 +14,7 @@ env:
   CARGO_INCREMENTAL: '0'
   PYTHONUTF8: '1'
   # The library checkout supplies the worker and packaging scripts.
-  JDBC_SOURCE_REF: cafcc917d55c9f04289731b46997a5df965ada5d
+  JDBC_SOURCE_REF: dd05b97870eb958618fb6c6b80f2ccb813e0fd54
 jobs:
   sustained:
     if: github.ref == 'refs/heads/codex/feature/hosted-stability'

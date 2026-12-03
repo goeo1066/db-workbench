@@ -65,7 +65,13 @@ begin
   open b for select 'cursor' as label from dual;
 end;
 /
-alter user C##JDBC_SID quota 10M on users;
+declare
+  fixture_tablespace varchar2(128);
+begin
+  select default_tablespace into fixture_tablespace from dba_users where username = 'C##JDBC_SID';
+  execute immediate 'alter user C##JDBC_SID quota 10M on ' || dbms_assert.enquote_name(fixture_tablespace);
+end;
+/
 create table C##JDBC_SID.worksheet_cell(a NUMBER(10,0), b NUMBER(10,0), note VARCHAR2(200 CHAR), amount NUMBER(10,2), primary key(a,b));
 insert into C##JDBC_SID.worksheet_cell values(1,1,'old',1.25);
 insert into C##JDBC_SID.worksheet_cell values(1,2,NULL,2.50);

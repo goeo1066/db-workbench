@@ -11,7 +11,7 @@ rust-version = "1.100"
 repository = "https://github.com/goeo1066/db-workbench"
 
 [workspace.dependencies]
-jdbc-for-rust = { git = "https://github.com/goeo1066/jdbc-for-rust", rev = "cafcc917d55c9f04289731b46997a5df965ada5d" }
+jdbc-for-rust = { git = "https://github.com/goeo1066/jdbc-for-rust", rev = "dd05b97870eb958618fb6c6b80f2ccb813e0fd54" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
