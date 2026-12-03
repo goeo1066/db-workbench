@@ -638,7 +638,7 @@ fn migration_backs_up_a_readable_v1_snapshot_and_preserves_preferences() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.sqlite3");
     let con = rusqlite::Connection::open(&path).unwrap();
-    con.execute_batch(r#"PRAGMA user_version=1; CREATE TABLE preferences(id INTEGER PRIMARY KEY,body TEXT); INSERT INTO preferences VALUES(1,'{"theme":"dark","page_rows":10,"row_limit":1000,"result_bytes":65536,"editor_font_size":15.0}');"#).unwrap();
+    con.execute_batch(r#"PRAGMA user_version=1; CREATE TABLE profiles(id TEXT PRIMARY KEY,body TEXT NOT NULL); CREATE TABLE secret_deletions(credential_key TEXT PRIMARY KEY); CREATE TABLE keybindings(action TEXT PRIMARY KEY,chord TEXT NOT NULL); CREATE TABLE preferences(id INTEGER PRIMARY KEY,body TEXT); INSERT INTO preferences VALUES(1,'{"theme":"dark","page_rows":10,"row_limit":1000,"result_bytes":65536,"editor_font_size":15.0}');"#).unwrap();
     drop(con);
     let store = Store::open(&path).unwrap();
     let prefs = store.preferences().unwrap();
@@ -651,7 +651,10 @@ fn migration_backs_up_a_readable_v1_snapshot_and_preserves_preferences() {
         .unwrap()
         .filter_map(|entry| entry.ok())
         .map(|e| e.path())
-        .find(|p| p.extension().is_some_and(|s| s == "bak"))
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|s| s.to_string_lossy().contains(".v1-"))
+        })
         .unwrap();
     let backup = rusqlite::Connection::open(backup).unwrap();
     assert_eq!(
