@@ -73,6 +73,7 @@ pub struct QueryTab {
     metadata_target: Option<MetadataTarget>,
     parameters: Vec<ParameterInput>,
     show_parameters: bool,
+    table_data: Option<TableView>,
     _subscriptions: Vec<Subscription>,
 }
 #[derive(Clone)]
@@ -140,8 +141,10 @@ fn application_icon(cx: &App) -> Arc<RenderImage> {
 }
 
 include!("driver_manager.rs");
+include!("table_data.rs");
 
 pub struct Workbench {
+    cell_editor: Option<CellEditor>,
     drivers: Vec<core::DriverDefinition>,
     show_drivers: bool,
     driver_form: Option<DriverForm>,
@@ -199,6 +202,7 @@ impl Workbench {
             drivers: Vec::new(),
             show_drivers: false,
             driver_form: None,
+            cell_editor: None,
             driver_loading: false,
             driver_form_refresh: None,
             driver_saving: false,
@@ -341,6 +345,17 @@ impl Workbench {
             }
         });
         let profile = self.selected_profile();
+        let grid_subscription = cx.subscribe_in(
+            &grid,
+            window,
+            move |this, _, event: &gpui_kit::component::table::TableEvent, window, cx| {
+                if let gpui_kit::component::table::TableEvent::DoubleClickedCell(row, col) = event
+                    && this.active_tab().is_some_and(|tab| tab.id == id)
+                {
+                    this.edit_table_cell(*row, *col, window, cx);
+                }
+            },
+        );
         self.tabs.push(QueryTab {
             id,
             title: format!("Query {id}"),
@@ -389,7 +404,8 @@ impl Workbench {
             metadata_target: None,
             parameters: vec![],
             show_parameters: false,
-            _subscriptions: vec![subscription],
+            table_data: None,
+            _subscriptions: vec![subscription, grid_subscription],
         });
         self.active = self.tabs.len() - 1;
         self.show_drivers = false;
@@ -1120,6 +1136,20 @@ impl Workbench {
         let Some(tab) = self.active_tab_mut() else {
             return false;
         };
+        if tab
+            .table_data
+            .as_ref()
+            .is_some_and(|t| !t.drafts.is_empty())
+            && !matches!(
+                command,
+                core::Command::ApplyTable { .. } | core::Command::Commit | core::Command::Rollback
+            )
+        {
+            tab.status = "Unsent cell drafts remain. Apply them, or explicitly Discard before changing the result or session.".into();
+            tab.error = true;
+            cx.notify();
+            return false;
+        }
         let Some(worker) = &tab.worker else {
             self.message("Connect this SQL tab first.", true, cx);
             return false;
@@ -1131,6 +1161,8 @@ impl Workbench {
             && matches!(
                 command,
                 core::Command::Execute { .. }
+                    | core::Command::LoadTable { .. }
+                    | core::Command::ApplyTable { .. }
                     | core::Command::Metadata { .. }
                     | core::Command::Fetch { .. }
                     | core::Command::Commit
@@ -1152,6 +1184,16 @@ impl Workbench {
             tab.error = true;
             cx.notify();
             return false;
+        }
+        if matches!(
+            command,
+            core::Command::Execute { .. } | core::Command::Metadata { .. }
+        ) {
+            tab.table_data = None;
+            tab.grid.update(cx, |g, cx| {
+                g.delegate_mut().draft_values.clear();
+                g.refresh(cx);
+            });
         }
         match worker.submit(command) {
             Ok(_) => {
@@ -1485,6 +1527,12 @@ impl Workbench {
                         tab.status = "Connected · independent session".into();
                         tab.error = false;
                     }
+                    core::EventKind::TableLoaded { schema, result } => {
+                        Self::accept_table_loaded(tab, schema, result, limits, cx)
+                    }
+                    core::EventKind::TableApplied { outcome, refreshed } => {
+                        Self::accept_table_applied(tab, outcome, refreshed, limits, cx)
+                    }
                     core::EventKind::Executed(result) => {
                         Self::accept_result(tab, result, limits, cx)
                     }
@@ -1525,16 +1573,28 @@ impl Workbench {
                         }
                     }
                     core::EventKind::AutoCommitChanged => {
+                        if let Some(table) = tab.table_data.as_mut() {
+                            table.stale = true;
+                            table.applied = false;
+                        }
                         tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Transaction mode updated".into();
                     }
                     core::EventKind::Committed => {
+                        if let Some(table) = tab.table_data.as_mut() {
+                            table.stale = true;
+                            table.applied = false;
+                        }
                         tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Committed".into();
                     }
                     core::EventKind::RolledBack => {
+                        if let Some(table) = tab.table_data.as_mut() {
+                            table.stale = true;
+                            table.applied = false;
+                        }
                         tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Rolled back".into();
@@ -1544,6 +1604,9 @@ impl Workbench {
                         tab.result_id = None;
                     }
                     core::EventKind::Closed => {
+                        if let Some(table) = tab.table_data.as_mut() {
+                            table.stale = true;
+                        }
                         tab.connection_auth = None;
                         tab.close_when_idle = false;
                         tab.metadata_result_id = None;
@@ -1572,6 +1635,9 @@ impl Workbench {
                             jdbc::ConnectionState::Broken | jdbc::ConnectionState::Closed
                         ) {
                             tab.worker = None;
+                            if let Some(table) = tab.table_data.as_mut() {
+                                table.stale = true;
+                            }
                         }
                     }
                     core::EventKind::CancelAcknowledged(_) => {}
@@ -2136,6 +2202,9 @@ impl Workbench {
     }
 
     fn request_close_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm_cell_discard_before_close(id, true, window, cx) {
+            return;
+        }
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
             return;
         };
@@ -2229,6 +2298,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.confirm_cell_discard_before_close(id, close_tab, window, cx) {
+            return;
+        }
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
             return;
         };
@@ -2883,6 +2955,8 @@ impl Workbench {
                         let columns_schema = schema.clone();
                         let pk_schema = schema.clone();
                         let pk_table = table.clone();
+                        let data_table = table.clone();
+                        let data_schema = schema.clone();
                         div()
                             .pl_3()
                             .py_1()
@@ -2935,6 +3009,24 @@ impl Workbench {
                                     .pl_5()
                                     .flex()
                                     .gap_1()
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "data-{data_table}"
+                                        )))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Open data")
+                                        .disabled(!connected)
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.open_table_data(
+                                                    data_schema.clone(),
+                                                    data_table.clone(),
+                                                    cx,
+                                                )
+                                            }),
+                                        ),
+                                    )
                                     .child(
                                         Button::new(SharedString::from(format!(
                                             "columns-{columns_table}"
@@ -3174,6 +3266,7 @@ impl Workbench {
     }
 
     fn render_query(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let table_controls = self.render_table_controls(cx);
         let Some(tab) = self.active_tab() else {
             return div()
                 .size_full()
@@ -3314,18 +3407,20 @@ impl Workbench {
                     .child(Select::new(&kind).w(px(175.)).small().accessibility_label("Parameter type"))
                     .child(Input::new(&value).small().flex_1())
                     .child(Button::new(("remove-parameter", index)).ghost().xsmall().label("Remove").disabled(busy).on_click(cx.listener(move |this, _, _, cx| { if let Some(tab) = this.active_tab_mut() && index < tab.parameters.len() { tab.parameters.remove(index); } cx.notify(); })))))))
+            .child(table_controls)
             .child(div().flex_1().min_h_0().child(v_resizable(("query-panes", tab_id))
                 .child(resizable_panel().size(px(300.)).size_range(px(140.)..px(1200.)).child(Editor::new(&editor).aria_label("SQL editor").size_full().text_size(px(self.preferences.editor_font_size))))
                 .child(resizable_panel().size_range(px(180.)..px(1200.)).child(div().v_flex().size_full()
                     .child(div().h_10().px_4().flex().items_center().gap_3().border_b_1().border_color(cx.theme().border).bg(cx.theme().muted.opacity(0.22))
                         .child(div().text_sm().font_semibold().child("Results"))
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("READ ONLY"))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(if tab.table_data.is_some() { "TABLE DATA" } else { "READ ONLY" }))
                         .child(div().flex_1())
                         .child(Button::new("inspect-cell").xsmall().ghost().label("Inspect cell").disabled(rows == 0).on_click(cx.listener(|this, _, window, cx| this.inspect_cell(window, cx))))
                         .child(Button::new("copy-result").xsmall().ghost().label("Copy selection").disabled(rows == 0).on_click(cx.listener(|this, _, _, cx| this.copy_result(cx))))
                         .child(Button::new("fetch-next").xsmall().label("Next page").disabled(!can_fetch).on_click(cx.listener(|this, _, _, cx| this.fetch_next(cx)))))
                     .child(div().flex_1().min_h_0()
                         .when(has_result, |el| el.key_context("ResultGrid")
+                            .on_action(cx.listener(|this, _: &EditTableCell, window, cx| this.edit_selected_cell(window, cx)))
                             .on_action(cx.listener(|this, _: &CopyGridSelection, _, cx| this.copy_grid_selection(cx)))
                             .child(DataTable::new(&grid)))
                         .when(!has_result, |el| el.child(div().size_full().v_flex().gap_2().items_center().justify_center().text_color(cx.theme().muted_foreground).child(div().text_lg().child("Your query results appear here")))))

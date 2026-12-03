@@ -3,6 +3,7 @@ use db_core::{
     jdbc::{Column as DbColumn, Value},
     value_text,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     component::{
         ActiveTheme,
@@ -14,6 +15,7 @@ use gpui_kit::{
 /// Owns the only UI copy of bounded, typed query data. Rendering never clones a page.
 pub struct ResultGrid {
     pub buffer: ResultBuffer,
+    pub draft_values: std::collections::BTreeMap<(usize, usize), Value>,
 }
 
 const COPY_LIMIT: usize = 1024 * 1024;
@@ -36,14 +38,18 @@ impl ResultGrid {
     pub fn new(columns: Vec<DbColumn>, max_rows: usize, max_bytes: usize) -> Self {
         Self {
             buffer: ResultBuffer::new(columns, max_rows, max_bytes),
+            draft_values: Default::default(),
         }
+    }
+    fn display_value(&self, row: usize, column: usize) -> Option<&Value> {
+        self.buffer.rows().get(row)?.get(column)?;
+        self.draft_values
+            .get(&(row, column))
+            .or_else(|| self.buffer.rows().get(row)?.get(column))
     }
     pub fn cell_text_to_copy(&self, row: usize, column: usize) -> Result<String, &'static str> {
         let value = self
-            .buffer
-            .rows()
-            .get(row)
-            .and_then(|r| r.get(column))
+            .display_value(row, column)
             .ok_or("Selection is no longer available.")?;
         if clipboard_size(value) > COPY_LIMIT {
             return Err(COPY_LIMIT_MESSAGE);
@@ -71,18 +77,22 @@ impl ResultGrid {
         match selection {
             TableSelection::None => return Err("Select a result cell, row or column to copy."),
             TableSelection::Row(row) => {
-                push(rows.get(row).ok_or("Selection is no longer available.")?)?
+                let original = rows.get(row).ok_or("Selection is no longer available.")?;
+                let displayed: Vec<Value> = (0..original.len())
+                    .map(|col| self.display_value(row, col).unwrap().clone())
+                    .collect();
+                push(&displayed)?
             }
             TableSelection::Column(col) => {
-                for row in rows {
+                for row in 0..rows.len() {
                     push(std::slice::from_ref(
-                        row.get(col).ok_or("Selection is no longer available.")?,
+                        self.display_value(row, col)
+                            .ok_or("Selection is no longer available.")?,
                     ))?;
                 }
             }
             TableSelection::Cell(row, col) => push(std::slice::from_ref(
-                rows.get(row)
-                    .and_then(|row| row.get(col))
+                self.display_value(row, col)
                     .ok_or("Selection is no longer available.")?,
             ))?,
         }
@@ -130,7 +140,11 @@ impl TableDelegate for ResultGrid {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let value = self.buffer.rows().get(row).and_then(|row| row.get(col));
+        let changed = self.draft_values.contains_key(&(row, col));
+        let value = self
+            .draft_values
+            .get(&(row, col))
+            .or_else(|| self.buffer.rows().get(row).and_then(|row| row.get(col)));
         let text = value
             .map(|value| format_cell(value, 4096))
             .unwrap_or_default();
@@ -139,7 +153,11 @@ impl TableDelegate for ResultGrid {
         } else {
             cx.theme().foreground
         };
-        div().truncate().text_color(color).child(text)
+        div()
+            .truncate()
+            .text_color(color)
+            .when(changed, |el| el.bg(cx.theme().primary.opacity(0.12)))
+            .child(if changed { format!("• {text}") } else { text })
     }
     fn cell_label(&self, row: usize, col: usize, _: &App) -> Option<SharedString> {
         self.buffer

@@ -14,6 +14,16 @@ use std::{
 static EPOCH: AtomicU64 = AtomicU64::new(1);
 
 pub enum Command {
+    LoadTable {
+        identity: crate::TableIdentity,
+        options: ExecuteOptions,
+    },
+    ApplyTable {
+        schema: crate::TableSchema,
+        updates: Vec<crate::TableUpdate>,
+        refresh: crate::TableUpdate,
+        options: ExecuteOptions,
+    },
     Execute {
         sql: String,
         parameters: Vec<Parameter>,
@@ -38,7 +48,17 @@ pub enum Command {
     },
 }
 pub enum EventKind {
-    Connected { capabilities: Capabilities },
+    TableLoaded {
+        schema: crate::TableSchema,
+        result: QueryResult,
+    },
+    TableApplied {
+        outcome: ApplyOutcome,
+        refreshed: CoreResult<QueryResult>,
+    },
+    Connected {
+        capabilities: Capabilities,
+    },
     Executed(QueryResult),
     Fetched(Page),
     Metadata(QueryResult),
@@ -98,9 +118,18 @@ impl JdbcBackend {
         };
     }
 }
+include!("table_backend.rs");
+
 impl SessionBackend for JdbcBackend {
     fn perform(&mut self, command: Command) -> CoreResult<EventKind> {
         Ok(match command {
+            Command::LoadTable { identity, options } => self.load_table(identity, options)?,
+            Command::ApplyTable {
+                schema,
+                updates,
+                refresh,
+                options,
+            } => self.apply_table(schema, updates, refresh, options)?,
             Command::Execute {
                 sql,
                 parameters,

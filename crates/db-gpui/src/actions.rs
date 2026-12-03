@@ -27,6 +27,7 @@ actions!(
         FetchNext,
         CopyResult,
         CopyGridSelection,
+        EditTableCell,
         Quit,
     ]
 );
@@ -191,6 +192,7 @@ pub fn registry() -> Vec<ActionInfo> {
 }
 
 pub fn init(overrides: &std::collections::BTreeMap<String, String>, cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("f2", EditTableCell, Some("ResultGrid"))]);
     cx.bind_keys([KeyBinding::new(
         "ctrl-c",
         CopyGridSelection,
