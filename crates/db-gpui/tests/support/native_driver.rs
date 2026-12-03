@@ -559,7 +559,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         )?;
         println!("PASS lazy table/column metadata through real worker");
         grid_workflow(&h, cx).await?;
-        let selected_sql = "SELECT 999 AS ignored; SELECT 42 AS selected_value";
+        let selected_sql = "SELECT 999 AS ignored; SELECT 42 AS selected_value; -- keep this";
         h.edit_sql(cx, selected_sql)?;
         h.update(cx, |view, _, cx| {
             view.active_tab().unwrap().editor.update(cx, |editor, cx| {
@@ -592,7 +592,13 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             }),
             "Selected SQL did not execute independently of other statements",
         )?;
-        println!("PASS configured execute keyboard chord runs exactly the selected statement");
+        require(
+            h.update(cx, |view, _, cx| {
+                view.active_tab().unwrap().editor.read(cx).value().as_ref() == selected_sql
+            })?,
+            "Executing the selection changed the SQL document",
+        )?;
+        println!("PASS configured execute keyboard chord runs exactly the selected statement and preserves the document");
         eprintln!("STAGE entering manual transaction");
         h.update(cx, |view, window, cx| view.toggle_auto_commit(window, cx))?;
         h.wait(cx, "manual transaction", |view, _| {
