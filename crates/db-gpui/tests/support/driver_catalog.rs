@@ -113,6 +113,10 @@ async fn catalog_create_profile(
 ) -> Result<(), String> {
     let base = postgres_fixture_profile()?;
     h.action(cx, NewConnection).await?;
+    h.wait(cx, "new connection defaults loaded", |v, _| {
+        !v.driver_loading
+    })
+    .await?;
     h.update(cx, |v, window, cx| {
         let f = v.form.as_mut().unwrap();
         if driver.dbms == "sqlite" {
@@ -257,6 +261,7 @@ async fn catalog_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> Resu
                 == main.driver_jars[0].sha256,
             "Relocation changed driver bytes",
         )?;
+        let destination = destination.canonicalize().map_err(|e| e.to_string())?;
         std::fs::remove_file(original).map_err(|e| e.to_string())?;
         h.action(cx, ShowDrivers).await?;
         h.wait(cx, "manager loaded for relocation", |v, _| {
@@ -314,6 +319,12 @@ async fn catalog_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> Resu
                 "Independent vendor/version registration changed",
             )?;
         }
+        // Same controller transition as the manager's Back button.
+        h.update(cx, |v, window, cx| {
+            v.show_drivers = false;
+            v.focus_query(window, cx);
+            cx.notify();
+        })?;
         h.sql(cx, "SELECT pg_backend_pid()").await?;
         require(
             h.rows(cx)? == original_backend,
