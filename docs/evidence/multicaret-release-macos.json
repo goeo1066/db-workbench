@@ -1,0 +1,50 @@
+{
+  "revision": "14b21d3aae42aff821f5819bce87b4629a747b65",
+  "production_base": "f1e55bfd509e0995045b4ee54503f5f4a41d67ff",
+  "job_url": "https://github.com/goeo1066/db-workbench/actions/runs/47090978197/job/144199523505",
+  "profile": "release",
+  "status": "PASS",
+  "measurements": [
+    {
+      "carets": 1,
+      "lines": 10000,
+      "samples": 200,
+      "p50_us": 2873,
+      "p95_us": 4148,
+      "max_us": 8402,
+      "target_p95_us": 16000,
+      "within_target": true,
+      "exact_text_and_order": true
+    },
+    {
+      "carets": 10,
+      "lines": 10000,
+      "samples": 200,
+      "p50_us": 3232,
+      "p95_us": 4955,
+      "max_us": 17324,
+      "target_p95_us": 16000,
+      "within_target": true,
+      "exact_text_and_order": true
+    },
+    {
+      "carets": 100,
+      "lines": 10000,
+      "samples": 200,
+      "p50_us": 5076,
+      "p95_us": 9366,
+      "max_us": 44310,
+      "target_p95_us": 16000,
+      "within_target": true,
+      "exact_text_and_order": true
+    }
+  ],
+  "reference": {
+    "reference_policy_off_p95_us": 2994,
+    "worksheet_policy_on_p95_us": 3107,
+    "ratio": 1.0377421509686038,
+    "samples_per_mode": 200,
+    "lines": 10000,
+    "reference": "same component with worksheet policy disabled, not historical binary"
+  }
+}

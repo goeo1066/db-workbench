@@ -1,0 +1,64 @@
+{
+  "provenance": {
+    "revision": "14b21d3aae42aff821f5819bce87b4629a747b65",
+    "production_base": "f1e55bf",
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "cargo_profile": "release",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: aarch64-apple-darwin\nrelease: 1.100.0\nLLVM version: 23.1.5\n",
+    "phase": "multicaret-release-performance",
+    "database": "none",
+    "clipboard": "untouched",
+    "returncode": 0,
+    "status": "PASS"
+  },
+  "multicaret-release-performance": {
+    "profile": "release",
+    "os": "macos",
+    "arch": "aarch64",
+    "scope": "native handler; excludes OS IME and frame completion; exact body checked after every input",
+    "measurements": [
+      {
+        "carets": 1,
+        "lines": 10000,
+        "samples": 200,
+        "p50_us": 2477,
+        "p95_us": 2924,
+        "max_us": 3133,
+        "target_p95_us": 16000,
+        "within_target": true,
+        "exact_text_and_order": true
+      },
+      {
+        "carets": 10,
+        "lines": 10000,
+        "samples": 200,
+        "p50_us": 2524,
+        "p95_us": 3119,
+        "max_us": 3704,
+        "target_p95_us": 16000,
+        "within_target": true,
+        "exact_text_and_order": true
+      },
+      {
+        "carets": 100,
+        "lines": 10000,
+        "samples": 200,
+        "p50_us": 3602,
+        "p95_us": 3802,
+        "max_us": 3952,
+        "target_p95_us": 16000,
+        "within_target": true,
+        "exact_text_and_order": true
+      }
+    ]
+  },
+  "multicaret-reference": {
+    "reference_policy_off_p95_us": 2478,
+    "worksheet_policy_on_p95_us": 2480,
+    "ratio": 1.0008071025020178,
+    "samples_per_mode": 200,
+    "lines": 10000,
+    "reference": "same component with worksheet policy disabled, not historical binary"
+  }
+}
