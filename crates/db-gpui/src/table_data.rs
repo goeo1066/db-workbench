@@ -11,8 +11,9 @@ struct CellEditor {
     tab_id: u64,
     row: usize,
     col: usize,
-    input: Entity<InputState>,
+    input: Entity<gpui_kit::component::input::TextareaState>,
     error: Option<String>,
+    initial_null: bool,
 }
 impl Workbench {
     fn open_table_data(&mut self, schema: String, table: String, cx: &mut Context<Self>) {
@@ -116,11 +117,13 @@ impl Workbench {
         );
         let oracle = table.schema.dialect == jdbc::SqlDialect::Oracle;
         let input = cx.new(|cx| {
-            InputState::new(window, cx).default_value(if matches!(pending, jdbc::Value::Null) {
-                String::new()
-            } else {
-                core::value_text(&pending)
-            })
+            gpui_kit::component::input::TextareaState::new(window, cx)
+                .submit_on_enter(true)
+                .default_value(if matches!(pending, jdbc::Value::Null) {
+                    String::new()
+                } else {
+                    core::value_text(&pending)
+                })
         });
         self.cell_editor = Some(CellEditor {
             tab_id: tab.id,
@@ -128,26 +131,65 @@ impl Workbench {
             col,
             input: input.clone(),
             error: None,
+            initial_null: matches!(pending, jdbc::Value::Null),
         });
         let focus_input = input.clone();
         let weak = cx.entity().downgrade();
-        window.open_dialog(cx,move |dialog,_,cx| {
-            let accept=weak.clone(); let close=weak.clone(); let null=weak.clone(); let save=weak.clone(); let revert=weak.clone();
-            let error=weak.upgrade().and_then(|v|v.read(cx).cell_editor.as_ref().and_then(|e|e.error.clone()));
-            dialog.title(title.clone()).child(div().v_flex().gap_2()
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let accept = weak.clone();
+            let close = weak.clone();
+            let null = weak.clone();
+            let save = weak.clone();
+            let revert = weak.clone();
+            let empty = weak.clone();
+            let error = weak.upgrade().and_then(|view| {
+                view.read(cx).cell_editor.as_ref().and_then(|edit| edit.error.clone())
+            });
+            let cancel_button = Button::new("cell-cancel").label("Cancel")
+                .on_click(|_, window, cx| window.close_dialog(cx));
+            let revert_button = Button::new("cell-revert").label("Revert cell")
+                .on_click(move |_, window, cx| {
+                    let _ = revert.update(cx, |view, cx| {
+                        view.revert_cell_draft(cx);
+                        window.close_dialog(cx);
+                    });
+                });
+            let empty_button = Button::new("cell-empty").label("Set empty text")
+                .on_click(move |_, window, cx| {
+                    let _ = empty.update(cx, |view, cx| {
+                        if let Some(edit) = view.cell_editor.as_mut() {
+                            edit.initial_null = false;
+                            edit.input.update(cx, |input, cx| input.set_value("", window, cx));
+                        }
+                        if view.store_cell_input(false, window, cx) { window.close_dialog(cx); }
+                    });
+                });
+            let null_button = Button::new("cell-null").label("Set NULL").disabled(!nullable)
+                .on_click(move |_, window, cx| {
+                    let _ = null.update(cx, |view, cx| {
+                        if view.store_cell_input(true, window, cx) { window.close_dialog(cx); }
+                    });
+                });
+            let save_button = Button::new("cell-store").primary().label("Keep draft")
+                .on_click(move |_, window, cx| {
+                    let _ = save.update(cx, |view, cx| {
+                        if view.store_cell_input(false, window, cx) { window.close_dialog(cx); }
+                    });
+                });
+            let instructions = "Enter stores a local draft; Shift+Enter inserts a newline. Apply sends it. Esc cancels this input. Unchanged NULL stays NULL. Use Set empty text to explicitly replace NULL with an empty string.";
+            let body = div().v_flex().gap_2()
                 .child(div().text_sm().child(format!("Original: {original_text}")))
-                .when_some(latest.clone(),|el,value|el.child(div().text_sm().child(format!("Latest session view: {value}"))))
-                .child(Input::new(&input))
-                .when_some(error,|el,error|el.child(div().text_sm().text_color(cx.theme().danger).child(error)))
-                .child(div().text_xs().child("Enter stores a local draft; Apply sends it. Esc cancels this input. NULL is separate from empty text."))
-                .when(oracle,|el|el.child(div().text_xs().child("Oracle stores empty character values as NULL; Apply rereads the server value."))))
-                .on_ok(move|_,window,cx|accept.update(cx,|v,cx|v.store_cell_input(false,window,cx)).unwrap_or(false))
-                .on_close(move|_,_,cx|{let _=close.update(cx,|v,_|v.cell_editor=None);})
-                .footer(div().flex().gap_2().justify_end()
-                    .child(Button::new("cell-cancel").label("Cancel").on_click(|_,window,cx|window.close_dialog(cx)))
-                    .child(Button::new("cell-revert").label("Revert cell").on_click(move|_,window,cx|{let _=revert.update(cx,|v,cx|{v.revert_cell_draft(cx);window.close_dialog(cx);});}))
-                    .child(Button::new("cell-null").label("Set NULL").disabled(!nullable).on_click(move|_,window,cx|{let _=null.update(cx,|v,cx|{if v.store_cell_input(true,window,cx){window.close_dialog(cx);}});}))
-                    .child(Button::new("cell-store").primary().label("Keep draft").on_click(move|_,window,cx|{let _=save.update(cx,|v,cx|{if v.store_cell_input(false,window,cx){window.close_dialog(cx);}});})))
+                .when_some(latest.clone(), |el, value| el.child(div().text_sm().child(format!("Latest session view: {value}"))))
+                .child(Textarea::new(&input))
+                .when_some(error, |el, error| el.child(div().text_sm().text_color(cx.theme().danger).child(error)))
+                .child(div().text_xs().child(instructions))
+                .when(oracle, |el| el.child(div().text_xs().child("Oracle stores empty character values as NULL; Apply rereads the server value.")));
+            let footer = div().flex().gap_2().justify_end()
+                .child(cancel_button).child(revert_button).child(empty_button)
+                .child(null_button).child(save_button);
+            dialog.title(title.clone()).child(body).footer(footer)
+                .on_ok(move |_, window, cx| accept.update(cx, |view, cx| view.store_cell_input(false, window, cx)).unwrap_or(false))
+                .on_close(move |_, _, cx| { let _ = close.update(cx, |view, _| view.cell_editor = None); })
         });
         focus_input.focus_handle(cx).focus(window, cx);
     }
@@ -160,6 +202,7 @@ impl Workbench {
         let Some(edit) = self.cell_editor.as_ref() else {
             return false;
         };
+        let null = null || (edit.initial_null && edit.input.read(cx).value().is_empty());
         let (id, row, col, text) = (
             edit.tab_id,
             edit.row,
