@@ -9,12 +9,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from package_app import hashes, validate_binary
+from package_app import hashes, manifest_path, validate_binary
 
 
 def verify(app, library_repo, environment=None):
     app, library_repo = Path(app).resolve(), Path(library_repo).resolve()
-    manifest = json.loads((app / 'app-manifest.json').read_text())
+    metadata = manifest_path(app)
+    if not metadata.exists() and app.suffix == '.app':
+        metadata = app / 'app-manifest.json'
+    manifest = json.loads(metadata.read_text(encoding='utf-8'))
     if hashes(app) != manifest['files_sha256']:
         raise RuntimeError('App package has missing, changed, or unexpected files')
     executable = app / manifest['executable']
@@ -31,6 +34,14 @@ def verify(app, library_repo, environment=None):
     if not inventory['dependencies']:
         raise RuntimeError('Missing native dependency attribution')
     if app.suffix == '.app':
+        if manifest['schema_version'] >= 2:
+            for path in [app, *app.rglob('*')]:
+                if path.is_symlink():
+                    continue
+                required = 0o005 if path.is_dir() else 0o004
+                if path.stat().st_mode & required != required:
+                    raise RuntimeError('Installed Mac application contains an owner-only resource')
+            subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
         with (app / 'Contents' / 'Info.plist').open('rb') as f: plist = plistlib.load(f)
         if plist['CFBundleExecutable'] != executable.name or plist['CFBundlePackageType'] != 'APPL':
             raise RuntimeError('Info.plist executable/package type mismatch')
@@ -60,6 +71,10 @@ def verify(app, library_repo, environment=None):
             if not destination.resolve().is_relative_to(isolated.resolve()): raise RuntimeError('Manifest path traversal')
             destination.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(source,destination)
+        if app.suffix == '.app':
+            for directory in isolated.rglob('*'):
+                if directory.is_dir():
+                    shutil.copymode(resources / directory.relative_to(isolated), directory)
         shutil.copy2(resources/'manifest.json',isolated/'manifest.json')
         runtime_result = verify_runtime(isolated,environment)
     return {'native_version_command': output.strip(), 'app_layout': 'pass', 'native_app_icon': 'pass', 'app_inventory': 'pass', 'runtime': runtime_result, 'native_gui_launch': 'not_run', 'ime_and_interaction': 'not_run', 'clean_machine_install': 'not_run', 'signing': manifest['signing']}

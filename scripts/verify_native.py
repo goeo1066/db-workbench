@@ -4,12 +4,11 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
 import tempfile
-from package_app import package
+from package_app import archive_app, manifest_path, package
 from verify_app import verify
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -47,12 +46,12 @@ if __name__=='__main__':
     target=host_target()
     build_dir = ROOT / os.environ.get('CARGO_TARGET_DIR', 'target')
     app=package(build_dir/'release'/f'db-workbench{suffix}',library/'target'/'packages'/target,ROOT/'target'/'packages'/target)
-    archive=shutil.make_archive(str(app.parent/f'db-workbench-{target}'),'zip',app.parent,app.name)
+    archive = archive_app(app, target)
     with tempfile.TemporaryDirectory(prefix='workbench-unpacked-') as unpacked:
         safe_extract(archive,unpacked)
         extracted = Path(unpacked) / app.name
         report = verify(extracted, library)
-        manifest = json.loads((extracted / 'app-manifest.json').read_text(encoding='utf-8'))
+        manifest = json.loads(manifest_path(extracted).read_text(encoding='utf-8'))
         resources = extracted / manifest['resources']
         gui_runner = ROOT / 'crates/db-gpui/tests/support/ci_native.py'
         subprocess.run([sys.executable, str(gui_runner), 'build'], cwd=ROOT, check=True)

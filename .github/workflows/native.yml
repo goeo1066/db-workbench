@@ -57,6 +57,8 @@ jobs:
       - name: Install macOS PostgreSQL binaries
         if: runner.os == 'macOS'
         run: brew install postgresql@17
+      - name: Check release inventory rules
+        run: python -m unittest discover -s scripts -p 'test_*.py'
       - name: Check formatting and lints
         run: |
           cargo fmt --all --check
@@ -80,7 +82,7 @@ jobs:
             db-workbench/target/gui-evidence/fixture-workspace/**/*.png
             db-workbench/target/gui-evidence/fixture-workspace/**/*capture*.json
           if-no-files-found: warn
-      - name: Upload unsigned developer application
+      - name: Upload developer application
         uses: actions/upload-artifact@v4
         with:
           name: db-workbench-${{ matrix.target }}
