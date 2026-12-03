@@ -44,9 +44,11 @@ async fn routine_panel_fixture(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(
     })??;
     // The unattended native window can be occluded. Paint the newly mounted
     // input before inspecting GPUI's per-frame focused-input registry.
-    h.update(cx, |_, window, cx| {
-        window.draw(cx).clear(cx);
-    })?;
+    h.handle
+        .update(cx, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(5);
     while !h.update(cx, |_, window, cx| {
         window

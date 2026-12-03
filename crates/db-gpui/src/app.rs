@@ -1493,6 +1493,8 @@ impl Workbench {
         if self.quitting && self.tabs.is_empty() {
             self.continue_quit(window, cx);
         }
+        let active_worksheet = self.active_tab().map(|tab| tab.id);
+        let shell_focus = self.focus.clone();
         let mut changed = false;
         let mut verified_passwords = Vec::new();
         let mut authentication_prompts = Vec::new();
@@ -1552,6 +1554,14 @@ impl Workbench {
                     }
                     core::EventKind::Called(result) => {
                         Self::accept_call(tab, result, limits, window, cx);
+                        if active_worksheet == Some(tab.id) {
+                            let focus = tab
+                                .visible_result_grid()
+                                .map(|grid| grid.focus_handle(cx))
+                                .unwrap_or_else(|| shell_focus.clone());
+                            focus.focus(window, cx);
+                            window.on_next_frame(move |window, cx| focus.focus(window, cx));
+                        }
                     }
                     core::EventKind::CallPage(id, page) => {
                         Self::accept_call_page(tab, id, page, cx)
@@ -1572,6 +1582,11 @@ impl Workbench {
                                 .is_some_and(|results| !results.failed);
                         tab.oracle_results = None;
                         tab.oracle_form = None;
+                        if active_worksheet == Some(tab.id) {
+                            let focus = tab.editor.focus_handle(cx);
+                            focus.focus(window, cx);
+                            window.on_next_frame(move |window, cx| focus.focus(window, cx));
+                        }
                         tab.status = if tab.routine_boundary {
                             "Routine may have committed internally. Commit or roll back any remaining work before running SQL."
                         } else { "Routine results closed" }.into();
