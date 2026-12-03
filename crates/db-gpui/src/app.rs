@@ -1,6 +1,6 @@
 use crate::{
     actions::*,
-    forms::{ConnectionForm, SettingsForm},
+    forms::{ConnectionForm, DriverForm, SettingsForm},
     grid::ResultGrid,
     parameters::ParameterInput,
 };
@@ -116,8 +116,13 @@ enum ConnectionInputMode {
     Password { session_only: bool },
 }
 enum PreparedConnection {
-    Ready(jdbc::RuntimeConfig, Credentials, Option<Credentials>),
-    Prompt(&'static str, bool),
+    Ready(
+        jdbc::RuntimeConfig,
+        Profile,
+        Credentials,
+        Option<Credentials>,
+    ),
+    Prompt(Profile, &'static str, bool),
 }
 
 /// The titlebar shares one decoded 64px bitmap across frames and windows.
@@ -134,7 +139,15 @@ fn application_icon(cx: &App) -> Arc<RenderImage> {
     .clone()
 }
 
+include!("driver_manager.rs");
+
 pub struct Workbench {
+    drivers: Vec<core::DriverDefinition>,
+    show_drivers: bool,
+    driver_form: Option<DriverForm>,
+    driver_loading: bool,
+    driver_form_refresh: Option<DriverFormRefresh>,
+    driver_saving: bool,
     app_icon: Arc<RenderImage>,
     focus: FocusHandle,
     profiles: Vec<Profile>,
@@ -183,6 +196,12 @@ impl Workbench {
             cx.subscribe(&command_search, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
         let mut this = Self {
+            drivers: Vec::new(),
+            show_drivers: false,
+            driver_form: None,
+            driver_loading: false,
+            driver_form_refresh: None,
+            driver_saving: false,
             app_icon: application_icon(cx),
             focus,
             profiles: vec![],
@@ -373,6 +392,7 @@ impl Workbench {
             _subscriptions: vec![subscription],
         });
         self.active = self.tabs.len() - 1;
+        self.show_drivers = false;
         self.form = None;
         self.settings = None;
         self.show_commands = false;
@@ -387,18 +407,20 @@ impl Workbench {
                 let mut store = Store::open_default()?;
                 let remaining = store.cleanup_secrets(secrets.as_ref())?;
                 let profiles = store.profiles()?;
+                let drivers = store.drivers()?;
                 let preferences = store.preferences()?;
                 let keybindings = store.keybindings()?;
                 let recovery = store.claim_recovery();
                 let installation_error = RuntimePaths::discover().err();
-                Ok::<_, core::CoreError>((profiles, preferences, keybindings, remaining, recovery, installation_error))
+                Ok::<_, core::CoreError>((profiles, drivers, preferences, keybindings, remaining, recovery, installation_error))
             }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.storage_busy = false;
                 match loaded {
-                    Ok((profiles, preferences, keybindings, remaining, recovery, installation_error)) => {
+                    Ok((profiles, drivers, preferences, keybindings, remaining, recovery, installation_error)) => {
                         this.selected_profile = profiles.first().map(|profile| profile.id.clone());
                         this.profiles = profiles;
+                        this.drivers = drivers;
                         this.preferences = preferences;
                         if let Some(tab) = this.tabs.first_mut() { tab.profile = this.profiles.first().cloned(); }
                         crate::actions::init(&keybindings, cx);
@@ -445,7 +467,7 @@ impl Workbench {
     }
 
     fn open_connection_form(&mut self, editing: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.storage_busy {
+        if self.storage_busy || self.driver_saving {
             self.message(
                 "Wait for the current save to finish before switching connection forms.",
                 false,
@@ -458,7 +480,17 @@ impl Workbench {
         } else {
             Profile::default()
         };
+        self.show_drivers = false;
         self.form = Some(ConnectionForm::new(profile, window, cx));
+        if !editing {
+            self.apply_default_driver(window, cx);
+        }
+        let target = self.form.as_ref().map(|form| DriverFormRefresh {
+            profile_id: form.base.id.clone(),
+            selection_stamp: form.driver_selection_snapshot(cx),
+            choose_default: !editing,
+        });
+        self.refresh_driver_catalog(target, window, cx);
         if let Some(form) = &self.form {
             cx.subscribe(&form.url, |_, _, _: &InputEvent, cx| cx.notify())
                 .detach();
@@ -475,7 +507,12 @@ impl Workbench {
     }
 
     fn save_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.storage_busy || self.test_preparing || self.test_worker.is_some() {
+        if self.storage_busy
+            || self.driver_loading
+            || self.driver_saving
+            || self.test_preparing
+            || self.test_worker.is_some()
+        {
             return;
         }
         let Some(form) = &self.form else {
@@ -859,23 +896,25 @@ impl Workbench {
         );
         cx.spawn(async move |this, cx| {
             let prepared = cx.background_spawn(async move {
-                let profile = preparing_profile;
+                let store = Store::open_default()?;
+                let profile = store.resolve_profile_driver(&preparing_profile)?;
                 let entered_explicitly = explicit || !entered.expose().is_empty();
                 let credentials = if profile.dialect() == jdbc::SqlDialect::SQLite || entered_explicitly {
                     entered
                 } else {
-                    let store = Store::open_default()?;
                     let cache = cache.lock().map_err(|_| core::CoreError::SecretStore)?;
                     match store.saved_password(&profile, &cache, secrets.as_ref()) {
                         Ok(Some(password)) => password,
                         Ok(None) => {
                             return Ok(PreparedConnection::Prompt(
+                                profile,
                                 "Enter the password for this connection.",
                                 false,
                             ));
                         }
                         Err(core::CoreError::SecretStore) => {
                             return Ok(PreparedConnection::Prompt(
+                                profile,
                                 "Secure storage could not be read. Enter a password for this session only.",
                                 true,
                             ));
@@ -888,7 +927,7 @@ impl Workbench {
                     && !test
                     && profile.secret_policy != SecretPolicy::Never)
                     .then(|| Credentials::new(credentials.expose()));
-                Ok::<_, core::CoreError>(PreparedConnection::Ready(RuntimePaths::discover()?.config(), credentials, remember))
+                Ok::<_, core::CoreError>(PreparedConnection::Ready(RuntimePaths::discover()?.config(), profile, credentials, remember))
             })
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -906,11 +945,12 @@ impl Workbench {
                     return;
                 }
                 match prepared {
-                    Ok(PreparedConnection::Ready(runtime, credentials, remember)) => {
+                    Ok(PreparedConnection::Ready(runtime, profile, credentials, remember)) => {
                         if test {
                             this.test_worker = Some(ConnectionWorker::connect(runtime, profile, credentials));
                             this.test_connected = false;
                         } else if let Some(tab) = this.tab_mut(tab_id) {
+                            tab.profile = Some(profile.clone());
                             tab.connection_auth = Some(PendingConnectionAuth {
                                 profile: profile.clone(),
                                 password: remember,
@@ -922,12 +962,13 @@ impl Workbench {
                             tab.error = false;
                         }
                     }
-                    Ok(PreparedConnection::Prompt(reason, session_only)) => {
+                    Ok(PreparedConnection::Prompt(profile, reason, session_only)) => {
                         if test {
                             this.message(reason, session_only, cx);
                         } else {
                             if let Some(tab) = this.tab_mut(tab_id) {
                                 tab.busy = false;
+                                tab.profile = Some(profile.clone());
                                 tab.status = reason.into();
                                 tab.error = session_only;
                             }
@@ -982,7 +1023,11 @@ impl Workbench {
     }
 
     fn test_connection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.test_preparing || self.test_worker.is_some() || self.storage_busy {
+        if self.test_preparing
+            || self.test_worker.is_some()
+            || self.storage_busy
+            || self.driver_loading
+        {
             return;
         }
         let Some(form) = &self.form else {
@@ -1089,7 +1134,8 @@ impl Workbench {
     }
 
     fn execute(&mut self, cx: &mut Context<Self>) {
-        if self.form.is_some() || self.settings.is_some() || self.show_commands {
+        if self.form.is_some() || self.settings.is_some() || self.show_commands || self.show_drivers
+        {
             return;
         }
         let Some(tab) = self.active_tab() else {
@@ -2316,6 +2362,7 @@ impl Workbench {
             window,
             cx,
         ));
+        self.show_drivers = false;
         self.form = None;
         self.show_commands = false;
         cx.notify();
@@ -2394,6 +2441,7 @@ impl Workbench {
         }
         self.active =
             (self.active as isize + direction).rem_euclid(self.tabs.len() as isize) as usize;
+        self.show_drivers = false;
         self.form = None;
         self.settings = None;
         self.show_commands = false;
@@ -2541,6 +2589,15 @@ impl Workbench {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_connection_form(false, window, cx)
                             })),
+                    ),
+            )
+            .child(
+                Button::new("manage-drivers")
+                    .ghost()
+                    .small()
+                    .label("Drivers…")
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_driver_manager(window, cx)),
                     ),
             )
             .child(
@@ -2991,6 +3048,8 @@ impl Workbench {
         let advanced = form.advanced;
         let tcps = form.oracle_tcps;
         let sid = form.oracle_sid;
+        let managed = form.base.driver_id.is_some();
+        let driver_selector = self.render_driver_selector(cx);
         let host = form.host.clone();
         let port = form.port.clone();
         let database = form.database.clone();
@@ -2998,7 +3057,7 @@ impl Workbench {
             .child(div().max_w(px(800.)).mx_auto().v_flex().gap_5()
                 .child(div().flex().items_center().justify_between().child(div().v_flex().gap_1().child(div().text_2xl().font_semibold().child("Connection settings")).child(div().text_sm().text_color(cx.theme().muted_foreground).child("JDBC driver · An isolated session for each SQL tab")))
                     .child(Button::new("close-form").ghost().label("Close").disabled(self.storage_busy).on_click(cx.listener(|this, _, window, cx| { this.form = None; this.focus_query(window, cx); cx.notify(); }))))
-                .child(div().flex().gap_2().children([("PostgreSQL", "jdbc:postgresql://localhost:5432/database", "org.postgresql.Driver"), ("SQLite", "jdbc:sqlite:/absolute/path/database.sqlite", "org.sqlite.JDBC"), ("Oracle", "jdbc:oracle:thin:@//host:1521/service", "oracle.jdbc.OracleDriver"), ("Neo4j", "jdbc:neo4j://localhost:7687/?enableSQLTranslation=true", "org.neo4j.jdbc.Neo4jDriver"), ("Cassandra", "jdbc:cassandra://localhost:9042/workbench?localdatacenter=datacenter1", "com.ing.data.cassandra.jdbc.CassandraDriver")].into_iter().enumerate().map(|(index, (label, url, class))| Button::new(("db-preset", index)).small().label(label).on_click(cx.listener(move |this, _, window, cx| { if let Some(form) = &mut this.form { form.apply_example(url, class, window, cx); } cx.notify(); })))))
+                .child(div().flex().gap_2().children([("PostgreSQL", "jdbc:postgresql://localhost:5432/database", "org.postgresql.Driver"), ("SQLite", "jdbc:sqlite:/absolute/path/database.sqlite", "org.sqlite.JDBC"), ("Oracle", "jdbc:oracle:thin:@//host:1521/service", "oracle.jdbc.OracleDriver"), ("Neo4j", "jdbc:neo4j://localhost:7687/?enableSQLTranslation=true", "org.neo4j.jdbc.Neo4jDriver"), ("Cassandra", "jdbc:cassandra://localhost:9042/workbench?localdatacenter=datacenter1", "com.ing.data.cassandra.jdbc.CassandraDriver")].into_iter().enumerate().map(|(index, (label, url, class))| Button::new(("db-preset", index)).small().label(label).on_click(cx.listener(move |this, _, window, cx| { if let Some(form) = &mut this.form { form.apply_example(url, class, window, cx); } this.apply_default_driver(window, cx); cx.notify(); })))))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Driver examples do not imply verified compatibility. Register the matching trusted JAR. SQLite has no network password; Oracle TCPS uses its own JDBC URL."))
                 .child(Self::field("Connection name", name, cx))
                 .when(postgres || oracle, |el| el.child(div().flex().gap_2().children([(false, "Basic connection"), (true, "Advanced JDBC URL")].into_iter().enumerate().map(|(index, (value, label))| Button::new(("connection-mode", index)).small().label(label).selected(advanced == value).on_click(cx.listener(move |this, _, window, cx| { let result = this.form.as_mut().map(|form| form.use_advanced(value, window, cx)); if let Some(Err(error)) = result { this.message(error.to_string(), true, cx); } cx.notify(); }))))))
@@ -3014,18 +3073,19 @@ impl Workbench {
                 .child(div().flex().gap_4().child(Self::field("User", user, cx)).child(Self::field(password_label, password, cx)))
                 .child(div().v_flex().gap_2().child(div().text_xs().font_medium().text_color(cx.theme().muted_foreground).child("Remember password"))
                     .child(div().flex().gap_2().children([(SecretPolicy::Never, "Never"), (SecretPolicy::UntilExit, "Until app exit"), (SecretPolicy::OsStore, "OS secure store")].into_iter().enumerate().map(|(index, (value, label))| Button::new(("secret-policy", index)).small().label(label).selected(policy == value).on_click(cx.listener(move |this, _, _, cx| { if let Some(form) = &mut this.form { form.secret_policy = value; } cx.notify(); }))))))
-                .child(div().border_t_1().border_color(cx.theme().border).pt_5().v_flex().gap_2()
+                .child(driver_selector)
+                .when(!managed, |el| el.child(div().border_t_1().border_color(cx.theme().border).pt_5().v_flex().gap_2()
                     .child(div().flex().justify_between().items_center().child(div().text_sm().font_medium().child("JDBC driver JARs")).child(Button::new("browse-jars").small().label("Choose files…").on_click(cx.listener(|this, _, window, cx| this.browse_jars(window, cx)))))
                     .child(Textarea::new(&jars).aria_label("JDBC driver JAR paths"))
-                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child("JARs are executable code. Register trusted files; their SHA-256 is verified before connecting.")))
-                .child(Self::field("Driver class", class, cx))
+                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child("JARs are executable code. Register trusted files; their SHA-256 is verified before connecting."))))
+                .when(!managed, |el| el.child(Self::field("Driver class", class, cx)))
                 .when(postgres, |el| el.child(div().flex().gap_4().child(Self::field("TLS mode · verify-full is recommended", tls, cx)).child(Self::field("CA certificate path (optional)", root_cert, cx))))
                 .when(oracle, |el| el.child(div().v_flex().gap_2().child(Self::field("Oracle TCPS · local CA PEM file (optional)", oracle_pem, cx)).child(div().text_xs().text_color(cx.theme().muted_foreground).child("Use a local PEM file path for a private CA. Hostname verification stays enabled. Leave empty for the runtime trust store."))))
                 .child(div().flex().gap_4().child(Self::field("Connection timeout (seconds)", timeout, cx)).child(Self::field("Query timeout (seconds; 0 disables JDBC timer)", query_timeout, cx)))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Only general settings are saved in SQLite. Passwords use the selected policy; they are never stored in the profile."))
                 .child(div().flex().justify_end().gap_2()
-                    .child(Button::new("test-connection").label("Test connection").disabled(self.storage_busy || self.test_preparing || self.test_worker.is_some()).on_click(cx.listener(|this, _, window, cx| this.test_connection(window, cx))))
-                    .child(Button::new("save-connection").primary().label("Save connection").disabled(self.storage_busy).on_click(cx.listener(|this, _, window, cx| this.save_connection(window, cx))))))
+                    .child(Button::new("test-connection").label("Test connection").disabled(self.storage_busy || self.driver_loading || self.test_preparing || self.test_worker.is_some()).on_click(cx.listener(|this, _, window, cx| this.test_connection(window, cx))))
+                    .child(Button::new("save-connection").primary().label("Save connection").disabled(self.storage_busy || self.driver_loading).on_click(cx.listener(|this, _, window, cx| this.save_connection(window, cx))))))
             .into_any_element()
     }
 
@@ -3241,7 +3301,9 @@ impl Workbench {
 impl Render for Workbench {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = self.render_sidebar(cx);
-        let content = if self.form.is_some() {
+        let content = if self.show_drivers {
+            self.render_driver_manager(cx)
+        } else if self.form.is_some() {
             self.render_connection_form(cx)
         } else if self.settings.is_some() {
             self.render_settings(cx)
@@ -3300,12 +3362,18 @@ impl Render for Workbench {
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowCommands, window, cx| {
+                this.show_drivers = false;
                 this.show_commands = true;
                 this.form = None;
                 this.settings = None;
                 this.command_search.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }))
+            .on_action(
+                cx.listener(|this, _: &ShowDrivers, window, cx| {
+                    this.open_driver_manager(window, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &ShowSettings, window, cx| this.open_settings(window, cx)),
             )
@@ -3435,6 +3503,7 @@ impl Render for Workbench {
                                                                 .on_click(cx.listener(
                                                                     move |this, _, window, cx| {
                                                                         this.active = index;
+                                                                        this.show_drivers = false;
                                                                         this.form = None;
                                                                         this.settings = None;
                                                                         this.show_commands = false;

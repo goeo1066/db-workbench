@@ -88,6 +88,10 @@ pub struct Profile {
     pub name: String,
     pub jdbc_url: String,
     pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_id: Option<String>,
+    #[serde(default)]
+    pub driver_revision: u64,
     pub driver_class: String,
     pub driver_jars: Vec<DriverJar>,
     pub public_properties: BTreeMap<String, String>,
@@ -102,6 +106,8 @@ impl Default for Profile {
             name: "New connection".into(),
             jdbc_url: "jdbc:postgresql://localhost:5432/postgres".into(),
             username: "postgres".into(),
+            driver_id: None,
+            driver_revision: 0,
             driver_class: "org.postgresql.Driver".into(),
             driver_jars: vec![],
             public_properties: BTreeMap::from([("sslmode".into(), "verify-full".into())]),
@@ -141,7 +147,12 @@ fn public_property(name: &str) -> bool {
 }
 impl Profile {
     pub fn validate(&self) -> CoreResult<()> {
-        if uuid::Uuid::parse_str(&self.id).is_err() {
+        if uuid::Uuid::parse_str(&self.id).is_err()
+            || self
+                .driver_id
+                .as_ref()
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_err())
+        {
             return Err(validation("Invalid profile identity"));
         }
         if self.name.trim().is_empty() || self.name.len() > 200 {
@@ -156,25 +167,7 @@ impl Profile {
                 "Connection timeout must be 1–120 seconds; query timeout 0–86400 seconds",
             ));
         }
-        if self.driver_class.len() > 512
-            || !self.driver_class.split('.').all(|segment| {
-                let mut chars = segment.chars();
-                chars
-                    .next()
-                    .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_' || ch == '$')
-                    && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$')
-            })
-        {
-            return Err(validation("Enter a fully qualified JDBC driver class name"));
-        }
-        if self.driver_jars.is_empty() || self.driver_jars.len() > 8 {
-            return Err(validation("Register 1–8 JDBC driver JARs"));
-        }
-        for jar in &self.driver_jars {
-            if jar.sha256.len() != 64 || !jar.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(validation("Driver registration is missing its SHA-256"));
-            }
-        }
+        crate::drivers::validate_registration(&self.driver_class, &self.driver_jars)?;
         if self.dialect() == jdbc::SqlDialect::PostgreSql
             && !matches!(
                 self.ssl_mode().as_str(),
@@ -184,6 +177,13 @@ impl Profile {
             return Err(validation("Unknown PostgreSQL TLS mode"));
         }
         Ok(())
+    }
+    pub fn dbms(&self) -> String {
+        self.jdbc_url
+            .strip_prefix("jdbc:")
+            .and_then(|url| url.split_once(':'))
+            .map(|(dbms, _)| dbms.to_ascii_lowercase())
+            .unwrap_or_default()
     }
     pub fn dialect(&self) -> jdbc::SqlDialect {
         jdbc::SqlDialect::from_jdbc_url(&self.jdbc_url)

@@ -4,7 +4,7 @@
 
 DB Workbench is a native desktop SQL client written in Rust. Each worksheet owns a JDBC session in a separate Java process. Open two tabs to work with independent transactions. The sidebar shows connections and database objects, and the result grid loads data a page at a time.
 
-[한국어 사용 안내](docs/QUICKSTART.ko.md) · [기능별 검수 결과](docs/04-acceptance-review.md)
+[한국어 사용 안내](docs/QUICKSTART.ko.md) · [주요 DB 클라이언트 4종 기능 비교](docs/CLIENT-COMPARISON.ko.md) · [기능별 검수 결과](docs/04-acceptance-review.md)
 
 ![A SQLite worksheet and its result grid on Windows in dark mode](docs/screenshots/windows-dark.png)
 
@@ -17,7 +17,7 @@ Choose the Windows x64 MSI installer or the portable archive for your operating 
 ## Try a worksheet
 
 1. Open the app and choose **New connection**. Pick **SQLite** for a local worksheet, or **PostgreSQL** for a server.
-2. Choose your JDBC driver JAR. For SQLite, use the official [Xerial driver](https://github.com/xerial/sqlite-jdbc/releases), class `org.sqlite.JDBC`, and URL `jdbc:sqlite::memory:`. For PostgreSQL, use [pgJDBC](https://jdbc.postgresql.org/download/), class `org.postgresql.Driver`, and your database host. The packaged app includes its Java runtime.
+2. Register a local driver once under **Connections → Drivers… → Register driver**, then choose the DBMS in the connection form to use its default. You can keep named versions side by side. For SQLite, use the official [Xerial driver](https://github.com/xerial/sqlite-jdbc/releases), class `org.sqlite.JDBC`, and URL `jdbc:sqlite::memory:`. For PostgreSQL, use [pgJDBC](https://jdbc.postgresql.org/download/), class `org.postgresql.Driver`, and your database host. The packaged app includes its Java runtime.
 3. Test and save the connection. Connect the worksheet and enter `SELECT 1 AS answer`. Press **⌘ Enter** on macOS or **Ctrl Enter** on Windows. Select a single statement when the editor contains several.
 4. For a persistent local database use an absolute SQLite file path. An in-memory database lasts for one connection. Refresh the explorer after creating a table. Use **Fetch next** to read another page of a query.
 
