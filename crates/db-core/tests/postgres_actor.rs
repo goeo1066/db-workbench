@@ -53,8 +53,7 @@ fn actual_actor_keeps_sessions_isolated_and_controls_transactions() {
     let a = connected();
     let b = connected();
     assert_ne!(a.epoch(), b.epoch());
-    a.submit(Command::SetAutoCommit(false)).unwrap();
-    assert_eq!(wait(&a).state.transaction, TransactionState::ManualIdle);
+    assert_eq!(a.state().transaction, TransactionState::ManualIdle);
     a.submit(Command::Execute {
         sql: "SELECT 9223372036854775807::bigint, '한글'::text".into(),
         parameters: vec![],
@@ -70,7 +69,7 @@ fn actual_actor_keeps_sessions_isolated_and_controls_transactions() {
         ),
         _ => panic!("expected typed rows"),
     }
-    assert_eq!(b.state().transaction, TransactionState::AutoCommit);
+    assert_eq!(b.state().transaction, TransactionState::ManualIdle);
     a.submit(Command::Rollback).unwrap();
     assert_eq!(wait(&a).state.transaction, TransactionState::ManualIdle);
     a.submit(Command::SetAutoCommit(true)).unwrap();

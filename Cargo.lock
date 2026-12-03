@@ -3240,7 +3240,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jdbc-for-rust"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/goeo1066/jdbc-for-rust?rev=eb147d5aa73fd41b47de2e5fc25a7c75c7a7f8c6#eb147d5aa73fd41b47de2e5fc25a7c75c7a7f8c6"
+source = "git+https://github.com/goeo1066/jdbc-for-rust?rev=36ed5cbbb428340b17e60e0875a2ad62356ccbfe#36ed5cbbb428340b17e60e0875a2ad62356ccbfe"
 dependencies = [
  "base64 0.22.1",
  "serde",

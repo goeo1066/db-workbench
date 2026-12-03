@@ -2,7 +2,7 @@ name: Oracle SID profile integration
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'codex/feature/oracle-sid-live']
+    branches: [main, develop, 'codex/feature/oracle-sid-live', 'codex/feature/worksheet-*']
     paths:
       - 'crates/db-core/src/endpoint.rs'
       - 'crates/db-core/src/profile.rs'
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: goeo1066/jdbc-for-rust
-          ref: eb147d5aa73fd41b47de2e5fc25a7c75c7a7f8c6
+          ref: 36ed5cbbb428340b17e60e0875a2ad62356ccbfe
           path: jdbc-for-rust
       - uses: actions/setup-java@v4
         with:

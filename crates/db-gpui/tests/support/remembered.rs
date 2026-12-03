@@ -105,6 +105,7 @@ fn retained_form_secret(
     )
 }
 async fn disconnected_fixture(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), String> {
+    finish_read_transaction(h, cx).await?;
     h.action(cx, Disconnect).await?;
     h.wait(cx, "remembered disconnect", |view, _| {
         view.active_tab()

@@ -18,7 +18,7 @@ import urllib.request
 
 CENTRAL = "https://repo.maven.apache.org/maven2/"
 MIRROR = "https://maven-central.storage-download.googleapis.com/maven2/"
-# Match the application's frozen library eb147d5 dependency checksums.
+# Match the application's pinned JDBC library's dependency checksums.
 GSON = ("com/google/code/gson/gson/2.15.0/gson-2.15.0.jar", "96d3dd843dc2911de01cdabcd50064cb9e860353102a0a78c96fd833d396fc7d")
 POSTGRES = ("org/postgresql/postgresql/42.7.15/postgresql-42.7.15.jar", "9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881")
 SQLITE = ("org/xerial/sqlite-jdbc/3.54.1.0/sqlite-jdbc-3.54.1.0.jar", "f8dce420a6016278497f4f0560f65602b9db858de141b541cf91a4644ebe4639")

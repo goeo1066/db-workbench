@@ -176,3 +176,76 @@ fn worksheet_forwards_terminator_without_changing_literals_comments_or_binds() {
         println!("Oracle worksheet terminator/literal/comment/bind/multiple-rejection/reuse: pass");
     }
 }
+
+#[test]
+#[ignore = "requires disposable Oracle Free fixture"]
+fn worksheet_actor_pages_one_cursor_after_closing_its_sibling() {
+    let worker = ConnectionWorker::connect(
+        runtime(),
+        profile("FREEPDB1", false),
+        Credentials::new(std::env::var("ORACLE_SID_TEST_PASSWORD").unwrap()),
+    );
+    let event = wait(&worker);
+    assert_eq!(event.state.transaction, TransactionState::ManualIdle);
+    assert!(
+        matches!(event.kind, EventKind::Connected { worksheet, .. } if worksheet.callable_ref_cursors == Support::Supported)
+    );
+    let parameters = (1..=2)
+        .map(|index| CallParameter {
+            index,
+            direction: ParameterMode::Out,
+            value: None,
+            sql_type: 2012,
+            scale_or_length: 0,
+            type_name: None,
+        })
+        .collect();
+    let request = CallRequest {
+        name: vec!["C##JDBC_SID".into(), "WORKSHEET_CURSORS".into()],
+        parameters,
+        has_return: false,
+    };
+    worker
+        .submit(Command::CallOracle {
+            request,
+            options: ExecuteOptions {
+                page_rows: 1,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let call = match wait(&worker).kind {
+        EventKind::Called(call) => call,
+        EventKind::Failed(e) => panic!("Oracle worksheet call failed: {e}"),
+        _ => panic!("expected routine outputs"),
+    };
+    let cursor = |ix: usize| match &call.outputs[ix].value {
+        CallValue::Cursor { result_id, .. } => *result_id,
+        _ => panic!("expected cursor"),
+    };
+    worker.submit(Command::CloseCallCursor(cursor(1))).unwrap();
+    assert!(matches!(wait(&worker).kind, EventKind::CallCursorClosed(_)));
+    for n in 1..=3 {
+        worker
+            .submit(Command::FetchCall {
+                result_id: cursor(0),
+                page_rows: 1,
+            })
+            .unwrap();
+        match wait(&worker).kind {
+            EventKind::CallPage(_, page) => {
+                assert_eq!(page.rows, [vec![Value::Decimal(n.to_string())]])
+            }
+            EventKind::Failed(e) => panic!("Oracle cursor fetch failed: {e}"),
+            _ => panic!("expected next cursor page"),
+        }
+    }
+    worker.submit(Command::CloseCall(call.call_id)).unwrap();
+    assert!(matches!(wait(&worker).kind, EventKind::CallClosed));
+    worker
+        .submit(Command::Close {
+            policy: ClosePolicy::RollbackPending,
+        })
+        .unwrap();
+    assert!(matches!(wait(&worker).kind, EventKind::Closed));
+}

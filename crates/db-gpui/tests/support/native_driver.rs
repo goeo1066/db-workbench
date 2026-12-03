@@ -479,7 +479,8 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             })
         })
         .await?;
-        println!("PASS native Connect action → core actor → real JVM SQLite");
+        require(h.update(cx, |view, _, _| view.active_tab().unwrap().state.transaction == jdbc::TransactionState::ManualIdle)?, "First SQLite worksheet did not start in manual mode")?;
+        println!("PASS native Connect action → core actor → real JVM SQLite with manual commit");
         h.update(cx, |view, window, cx| view.delete_connection(window, cx))?;
         require(
             h.update(cx, |view, window, cx| {
@@ -616,8 +617,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             "Executing the selection changed the SQL document",
         )?;
         println!("PASS configured execute keyboard chord runs exactly the selected statement and preserves the document");
-        eprintln!("STAGE entering manual transaction");
-        h.update(cx, |view, window, cx| view.toggle_auto_commit(window, cx))?;
+        h.action(cx, Commit).await?;
         h.wait(cx, "manual transaction", |view, _| {
             view.active_tab().is_some_and(|tab| {
                 !tab.busy && tab.state.transaction == jdbc::TransactionState::ManualIdle
@@ -708,6 +708,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             "Rollback-close persisted the uncommitted row",
         )?;
         println!("PASS pending-transaction dialog and rollback-close/reconnect");
+        finish_read_transaction(&h, cx).await?;
         h.action(cx, Disconnect).await?;
         h.wait(cx, "final disconnect", |view, _| {
             view.active_tab()

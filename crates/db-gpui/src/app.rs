@@ -40,6 +40,10 @@ pub struct QueryTab {
     profile: Option<Profile>,
     state: jdbc::SessionState,
     capabilities: jdbc::Capabilities,
+    worksheet_capabilities: jdbc::WorksheetCapabilities,
+    oracle_form: Option<RoutineForm>,
+    oracle_results: Option<RoutineResults>,
+    routine_boundary: bool,
     dirty: bool,
     draft_id: String,
     edited_at: Option<Instant>,
@@ -140,6 +144,11 @@ fn application_icon(cx: &App) -> Arc<RenderImage> {
 }
 
 include!("driver_manager.rs");
+mod oracle_calls {
+    use super::*;
+    include!("oracle_calls.rs");
+}
+use oracle_calls::{RoutineForm, RoutineResults};
 
 pub struct Workbench {
     drivers: Vec<core::DriverDefinition>,
@@ -352,6 +361,10 @@ impl Workbench {
             profile,
             state: jdbc::SessionState::default(),
             capabilities: jdbc::Capabilities::default(),
+            worksheet_capabilities: jdbc::WorksheetCapabilities::default(),
+            oracle_form: None,
+            oracle_results: None,
+            routine_boundary: false,
             dirty: false,
             draft_id: self
                 .recovery_session
@@ -1127,6 +1140,32 @@ impl Workbench {
         if tab.busy {
             return false;
         }
+        if (tab.oracle_form.is_some() || tab.oracle_results.is_some())
+            && !matches!(
+                command,
+                core::Command::CallOracle { .. }
+                    | core::Command::FetchCall { .. }
+                    | core::Command::CloseCallCursor(_)
+                    | core::Command::CloseCall(_)
+            )
+        {
+            tab.status = "Close the routine panel to return to the worksheet.".into();
+            cx.notify();
+            return false;
+        }
+        if tab.state.transaction == jdbc::TransactionState::Unknown
+            && matches!(
+                command,
+                core::Command::Execute { .. }
+                    | core::Command::CallOracle { .. }
+                    | core::Command::SetAutoCommit(_)
+            )
+        {
+            tab.status = "Transaction outcome unknown. Reconnect and verify pending work before executing SQL.".into();
+            tab.error = true;
+            cx.notify();
+            return false;
+        }
         if tab.state.transaction == jdbc::TransactionState::ManualFailed
             && matches!(
                 command,
@@ -1143,6 +1182,7 @@ impl Workbench {
             return false;
         }
         if matches!(command, core::Command::Commit | core::Command::Rollback)
+            && !tab.routine_boundary
             && matches!(
                 tab.state.transaction,
                 jdbc::TransactionState::AutoCommit | jdbc::TransactionState::Unknown
@@ -1475,15 +1515,48 @@ impl Workbench {
                     tab.elapsed = started.elapsed();
                 }
                 match event.kind {
-                    core::EventKind::Connected { capabilities } => {
+                    core::EventKind::Connected {
+                        capabilities,
+                        worksheet,
+                    } => {
                         if let Some(auth) = tab.connection_auth.take()
                             && let Some(password) = auth.password
                         {
                             verified_passwords.push((auth.profile, password));
                         }
+                        tab.oracle_results = None;
+                        tab.oracle_form = None;
+                        tab.routine_boundary = false;
+                        tab.worksheet_capabilities = worksheet;
                         tab.capabilities = capabilities;
                         tab.status = "Connected · independent session".into();
                         tab.error = false;
+                    }
+                    core::EventKind::Called(result) => {
+                        Self::accept_call(tab, result, limits, window, cx);
+                    }
+                    core::EventKind::CallPage(id, page) => {
+                        Self::accept_call_page(tab, id, page, cx)
+                    }
+                    core::EventKind::CallCursorClosed(id) => {
+                        if let Some(results) = &mut tab.oracle_results {
+                            results.remove_cursor(id);
+                        }
+                        tab.status = "Cursor closed".into();
+                    }
+                    core::EventKind::CallClosed => {
+                        tab.routine_boundary = event.state.connection
+                            == jdbc::ConnectionState::Ready
+                            && event.state.transaction == jdbc::TransactionState::Unknown
+                            && tab
+                                .oracle_results
+                                .as_ref()
+                                .is_some_and(|results| !results.failed);
+                        tab.oracle_results = None;
+                        tab.oracle_form = None;
+                        tab.status = if tab.routine_boundary {
+                            "Routine may have committed internally. Commit or roll back any remaining work before running SQL."
+                        } else { "Routine results closed" }.into();
                     }
                     core::EventKind::Executed(result) => {
                         Self::accept_result(tab, result, limits, cx)
@@ -1525,16 +1598,19 @@ impl Workbench {
                         }
                     }
                     core::EventKind::AutoCommitChanged => {
+                        tab.routine_boundary = false;
                         tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Transaction mode updated".into();
                     }
                     core::EventKind::Committed => {
+                        tab.routine_boundary = false;
                         tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Committed".into();
                     }
                     core::EventKind::RolledBack => {
+                        tab.routine_boundary = false;
                         tab.metadata_result_id = None;
                         tab.result_id = None;
                         tab.status = "Rolled back".into();
@@ -1544,6 +1620,7 @@ impl Workbench {
                         tab.result_id = None;
                     }
                     core::EventKind::Closed => {
+                        tab.routine_boundary = false;
                         tab.connection_auth = None;
                         tab.close_when_idle = false;
                         tab.metadata_result_id = None;
@@ -1556,6 +1633,10 @@ impl Workbench {
                         };
                     }
                     core::EventKind::Failed(error) => {
+                        tab.routine_boundary = false;
+                        if let Some(results) = &mut tab.oracle_results {
+                            results.failed = true;
+                        }
                         if let Some(auth) = tab.connection_auth.take()
                             && core::authentication_rejected(&auth.profile, &error)
                         {
@@ -1887,7 +1968,12 @@ impl Workbench {
             return ready
                 && tab.is_some_and(|tab| {
                     !tab.editor.read(cx).is_composing()
-                        && tab.state.transaction != jdbc::TransactionState::ManualFailed
+                        && tab.oracle_form.is_none()
+                        && tab.oracle_results.is_none()
+                        && !matches!(
+                            tab.state.transaction,
+                            jdbc::TransactionState::Unknown | jdbc::TransactionState::ManualFailed
+                        )
                 });
         }
         if action.as_any().is::<CancelQuery>() {
@@ -1901,10 +1987,14 @@ impl Workbench {
         if action.as_any().is::<Commit>() || action.as_any().is::<Rollback>() {
             return ready
                 && tab.is_some_and(|tab| {
-                    !matches!(
-                        tab.state.transaction,
-                        jdbc::TransactionState::AutoCommit | jdbc::TransactionState::Unknown
-                    )
+                    tab.oracle_results.is_none()
+                        && tab.oracle_form.is_none()
+                        && (tab.routine_boundary
+                            || !matches!(
+                                tab.state.transaction,
+                                jdbc::TransactionState::AutoCommit
+                                    | jdbc::TransactionState::Unknown
+                            ))
                 });
         }
         if action.as_any().is::<FetchNext>() {
@@ -1919,7 +2009,9 @@ impl Workbench {
             return ready;
         }
         if action.as_any().is::<CopyResult>() {
-            return tab.is_some_and(|tab| !tab.grid.read(cx).delegate().buffer.rows().is_empty());
+            return tab
+                .and_then(QueryTab::visible_result_grid)
+                .is_some_and(|grid| !grid.read(cx).delegate().buffer.rows().is_empty());
         }
         if action.as_any().is::<EditConnection>() {
             return self.selected_profile.is_some() && !self.storage_busy;
@@ -1935,7 +2027,10 @@ impl Workbench {
 
     fn copy_grid_selection(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else { return };
-        let table = tab.grid.read(cx);
+        let Some(grid) = tab.visible_result_grid() else {
+            return;
+        };
+        let table = grid.read(cx);
         let TableSelection::Cell(row, column) = table.selection() else {
             self.copy_result(cx);
             return;
@@ -1953,7 +2048,10 @@ impl Workbench {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let table = tab.grid.read(cx);
+        let Some(grid) = tab.visible_result_grid() else {
+            return;
+        };
+        let table = grid.read(cx);
         let values = match table.delegate().selected_values(table.selection()) {
             Ok(values) => values,
             Err(error) => {
@@ -2240,12 +2338,25 @@ impl Workbench {
             );
             return;
         }
+        if tab.oracle_results.is_some() && tab.worker.is_some() {
+            self.quitting = false;
+            self.message(
+                "Close the routine results before disconnecting this worksheet.",
+                true,
+                cx,
+            );
+            return;
+        }
         let needs_resolution = !matches!(
             tab.state.transaction,
             jdbc::TransactionState::AutoCommit | jdbc::TransactionState::ManualIdle
         );
         if needs_resolution {
-            let failed = tab.state.transaction == jdbc::TransactionState::ManualFailed;
+            let failed = !tab.routine_boundary
+                && matches!(
+                    tab.state.transaction,
+                    jdbc::TransactionState::ManualFailed | jdbc::TransactionState::Unknown
+                );
             let weak = cx.entity().downgrade();
             window.open_dialog(cx, move |dialog, _, _| {
                 let weak = weak.clone();
@@ -3200,6 +3311,9 @@ impl Workbench {
                 )
                 .into_any_element();
         };
+        if tab.oracle_form.is_some() || tab.oracle_results.is_some() {
+            return self.render_routine(cx);
+        }
         let connected = tab.worker.is_some();
         let busy = tab.busy;
         let c = &tab.capabilities;
@@ -3246,22 +3360,27 @@ impl Workbench {
             })
             .unwrap_or_else(|| "No connection selected".into());
         let transaction_label = match tab.state.transaction {
+            jdbc::TransactionState::AutoCommit if !supports_transactions => "Auto only",
             jdbc::TransactionState::AutoCommit => "Auto-commit",
             jdbc::TransactionState::ManualIdle => "Manual · idle",
             jdbc::TransactionState::ManualActive => "Manual · pending",
             jdbc::TransactionState::ManualFailed => "Manual · failed",
+            jdbc::TransactionState::Unknown if tab.routine_boundary => "Manual · routine boundary",
             jdbc::TransactionState::Unknown => "Transaction unknown",
         };
         let failed_transaction = tab.state.transaction == jdbc::TransactionState::ManualFailed;
+        let cannot_execute =
+            failed_transaction || tab.state.transaction == jdbc::TransactionState::Unknown;
         let oracle_manual = tab
             .profile
             .as_ref()
             .is_some_and(|p| p.dialect() == jdbc::SqlDialect::Oracle)
             && tab.state.transaction != jdbc::TransactionState::AutoCommit;
-        let manual = !matches!(
-            tab.state.transaction,
-            jdbc::TransactionState::AutoCommit | jdbc::TransactionState::Unknown
-        );
+        let manual = tab.routine_boundary
+            || !matches!(
+                tab.state.transaction,
+                jdbc::TransactionState::AutoCommit | jdbc::TransactionState::Unknown
+            );
         let range = editor.read(cx).selected_range();
         let scope = if range.is_empty() {
             "Document · one statement".into()
@@ -3296,10 +3415,15 @@ impl Workbench {
                     Button::new("disconnect-tab").ghost().small().label("Disconnect").disabled(busy).on_click(cx.listener(move |this, _, window, cx| this.disconnect_tab(tab_id, false, window, cx)))
                 } else { Button::new("connect-tab").small().primary().label("Connect").disabled(busy || self.selected_profile.is_none()).on_click(cx.listener(|this, _, window, cx| this.connect_current(window, cx))) }))
             .child(div().min_h_12().py_2().px_3().flex().flex_wrap().items_center().gap_2().border_b_1().border_color(cx.theme().border)
-                .child(Button::new("execute-query").primary().small().label("▶  Execute").tooltip(if cfg!(target_os="macos") { "Cmd+Enter · Run selected SQL or one statement" } else { "Ctrl+Enter · Run selected SQL or one statement" }).disabled(!connected || busy || failed_transaction || editor.read(cx).is_composing()).on_click(cx.listener(|this, _, _, cx| this.execute(cx))))
+                .child(Button::new("execute-query").primary().small().label("▶  Execute").tooltip(if cfg!(target_os="macos") { "Cmd+Enter · Run selected SQL or one statement" } else { "Ctrl+Enter · Run selected SQL or one statement" }).disabled(!connected || busy || cannot_execute || editor.read(cx).is_composing()).on_click(cx.listener(|this, _, _, cx| this.execute(cx))))
                 .child(Button::new("cancel-query").small().ghost().label("■  Cancel").disabled(!busy).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
                 .when(can_force, |el| el.child(Button::new("force-close").small().danger().label("Terminate session").on_click(cx.listener(|this, _, _, cx| this.force_close(cx)))))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(scope))
+                .when(tab.profile.as_ref().is_some_and(|p| p.dialect() == jdbc::SqlDialect::Oracle), |el| el.child(
+                    Button::new("oracle-call").small().ghost().label("Call routine…")
+                        .tooltip("Call an Oracle function or procedure and open its OUT results")
+                        .disabled(!connected || busy || tab.worksheet_capabilities.callable_ref_cursors != jdbc::Support::Supported || cannot_execute)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_routine(window, cx)))))
                 .child(Button::new("parameters-toggle").ghost().small().label(format!("Parameters ({parameter_count})")).on_click(cx.listener(|this, _, _, cx| { if let Some(tab) = this.active_tab_mut() { tab.show_parameters = !tab.show_parameters; } cx.notify(); })))
                 .child(div().flex_1())
                 .child(Button::new("session-capabilities").small().ghost().label("Capabilities").disabled(!connected).on_click(move |_, window, cx| { let text = capabilities.clone(); window.open_dialog(cx, move |dialog, _, _| dialog.title("Driver capabilities").child(div().text_sm().child("Supported / Unsupported / Unknown are driver reports, not a product compatibility certification.")).child(div().v_flex().gap_2().children(text.lines().map(|line| div().child(line.to_owned()))))); }))

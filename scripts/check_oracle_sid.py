@@ -58,6 +58,13 @@ def main():
             sql = f"""whenever sqlerror exit failure
 create user C##JDBC_SID identified by "{password}" container=all;
 grant create session to C##JDBC_SID container=all;
+alter session set container=FREEPDB1;
+create or replace procedure C##JDBC_SID.worksheet_cursors(a out sys_refcursor, b out sys_refcursor) as
+begin
+  open a for select level as id from dual connect by level <= 3 order by id;
+  open b for select 'cursor' as label from dual;
+end;
+/
 select instance_name from v$instance;
 select banner_full from v$version;
 exit
