@@ -142,6 +142,12 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
                 .update(cx, |field, cx| field.set_value("", window, cx));
             view.save_connection(window, cx);
         })?;
+        h.wait(cx, "invalid profile save completed", |view, _| {
+            !view.storage_busy
+                && view.status_error
+                && view.status.contains("Connection name must contain")
+        })
+        .await?;
         retained_form_secret(h, cx, correct.expose())?;
         h.update(cx, |view, window, cx| {
             view.form.as_ref().unwrap().name.update(cx, |field, cx| {
@@ -298,7 +304,6 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
         profile.name = "Offline save synthetic fixture".into();
         profile.jdbc_url = "jdbc:postgresql://127.0.0.1:1/offline_fixture".into();
         profile.secret_policy = SecretPolicy::OsStore;
-        let key = profile.credential_key();
         h.action(cx, NewConnection).await?;
         h.update(cx, |view, window, cx| {
             view.form = Some(ConnectionForm::new(profile, window, cx));
@@ -315,7 +320,13 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
             !view.storage_busy && view.form.is_none() && view.profiles.len() == 2
         })
         .await?;
-        let saved = core::SecretStore::get(&NativeSecrets, &key)
+        let saved_profile = Store::open_default()
+            .and_then(|store| store.profiles())
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|profile| profile.name == "Offline save synthetic fixture")
+            .ok_or("Offline profile was not persisted")?;
+        let saved = core::SecretStore::get(&NativeSecrets, &saved_profile.credential_key())
             .map_err(|e| e.to_string())?
             .ok_or("Explicit offline password not saved")?;
         require(
