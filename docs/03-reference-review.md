@@ -1,5 +1,18 @@
 # DB Workbench — 3단계: 참고 제품 검토와 전체 정합성 재검토
 
+## 다음 워크시트 개발판의 참조 및 정합성 검토
+
+| 목표 | 공식 자료에서 확인한 동작 | 우리 제품의 설계 결정 |
+|---|---|---|
+| IDE-MC | DataGrip은 편집기 내 여러 위치에 입력·붙여넣기를 적용한다. 커서 추가는 macOS Option+Shift+Click, Windows Alt+Shift+Click이고 다음 일치 항목 추가는 각각 Ctrl+G, Alt+J다. [다중 커서](https://www.jetbrains.com/help/datagrip/multicursor.html) · [macOS 키맵](https://www.jetbrains.com/help/datagrip/reference-keymap-mac-default.html) · [Windows 키맵](https://www.jetbrains.com/help/datagrip/reference-keymap-win-default.html) | 위 두 명령을 플랫폼 기본키로 채택한다. 실제 한글 IME와 한 번의 Undo를 양 OS에서 시험한다. |
+| IDE-CELL | DataGrip은 테이블의 로컬 수정을 제출할 수 있다. DBeaver는 데이터 편집과 행 식별을 다루며 실제 키가 없으면 가상 키 구성도 제공한다. [DataGrip 제출](https://www.jetbrains.com/help/datagrip/submitting-and-reverting-changes.html) · [DBeaver 데이터 편집](https://dbeaver.com/docs/dbeaver/Data-Viewing-and-Editing/) · [가상 키](https://dbeaver.com/docs/dbeaver/Virtual-Keys/) | Apply와 Commit을 나누고, 최초 편집 범위는 메타데이터에서 전체 PK가 확인된 기본 테이블로 제한한다. |
+| IDE-TX | DBeaver는 Auto·Manual 모드와 명시적 Commit·Rollback을 제공한다. [DBeaver 트랜잭션 모드](https://dbeaver.com/docs/dbeaver/Auto-and-Manual-Commit-Modes/) | 수동 커밋을 기본으로 삼는 것은 우리 제품 요구다. 첫 쓰기 전 모드 확인과 미지원·불명 상태를 시험한다. |
+| IDE-REF | Oracle SQL Developer 데스크톱은 워크시트의 문장 결과와 스크립트 출력을 구분한다. Postico 2는 한 쿼리 편집기에서 여러 결과를 전환해 본다. Oracle JDBC는 REF CURSOR를 결과 집합으로 읽는 경로를 설명한다. [SQL Developer 24.3](https://docs.oracle.com/en/database/oracle/sql-developer/24.3/rptug/sql-developer-concepts-usage.html) · [Postico 결과 보기](https://eggerapps.at/postico2/documentation/sql-query-view.html) · [Oracle 19c](https://docs.oracle.com/en/database/oracle/oracle-database/19/jjdbc/Oracle-extensions.html) · [Oracle 26ai](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/Oracle-extensions.html) | 루틴 호출당 이름 있는 커서 탭과 스칼라 출력을 보여 준다. Oracle 동작 판정에는 각 버전의 실서버 증거가 필요하다. |
+
+기존 목표의 일반 조회 결과는 계속 읽기 전용으로 두고, 별도 테이블 편집 화면을 IDE-CELL로 명시했다. 편집기의 다중 선택과 다중 SQL 실행도 서로 다른 요구로 정리했다. JDBC의 기존 연결 기본값을 유지하면서 워크시트만 Manual을 요구할 수 있도록 두 프로젝트의 책임을 구분했다. [워크시트 목표](01-goals-and-tests.md) · [상세 설계 및 인수 시험](WORKSHEET-EDITING-PLAN.ko.md) · [기존 알파 비교와 후속 우선순위](CLIENT-COMPARISON.ko.md)
+
+## 초기 제품 검토
+
 - 검토일: 2026-12-03 (Asia/Seoul)
 - 순서: 01 목표·시험 작성 → 02 상세 설계 작성 → 이 문서에서 공식 자료와 원문 전항목 재비교
 - 입력 문서 상태: 초기 요구사항 초안. 그 안의 제안과 현재 사용자의 직접 요청을 구별한다.

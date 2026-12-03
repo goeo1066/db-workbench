@@ -42,7 +42,11 @@
 
 [DBeaver SQL 편집·도구 목록](https://dbeaver.com/docs/dbeaver/) · [Query Manager](https://dbeaver.com/docs/dbeaver/Query-Manager/) · [실행 계획](https://dbeaver.com/docs/dbeaver/Query-Execution-Plan/) · [스키마 비교](https://dbeaver.com/docs/dbeaver/Schema-compare/) · [데이터 비교](https://dbeaver.com/docs/dbeaver/Data-compare/) · [Postico 가져오기·내보내기](https://eggerapps.at/postico2/documentation/import-export.html)
 
-## 다음 기능을 고르는 기준
+## 다음 개발판에서 갱신한 우선순위
+
+alpha.6 이후에는 수동 커밋 기본값과 안전한 셀 반영을 한 흐름으로 검수한다. SQL 멀티 커서와 Oracle SYS_REFCURSOR 결과는 별도 작업으로 병행할 수 있다. 아래 표의 행 편집 ‘이후’ 순위는 이번 사용자 요청으로 앞당겼다. 현재 문장 실행, 자동완성, 내보내기 및 DDL 미리보기는 각각 독립적인 후속 기능이다. [네 기능의 범위와 시험](WORKSHEET-EDITING-PLAN.ko.md)
+
+## 기존 비교에서 제안한 개발 순서
 
 | 순서 | 사용자 작업과 선정 이유 | 구현 전 합격 기준 |
 |---|---|---|
