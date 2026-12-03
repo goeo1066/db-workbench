@@ -142,6 +142,12 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
                 .update(cx, |field, cx| field.set_value("", window, cx));
             view.save_connection(window, cx);
         })?;
+        h.wait(cx, "invalid profile save completed", |view, _| {
+            !view.storage_busy
+                && view.status_error
+                && view.status.contains("Connection name must contain")
+        })
+        .await?;
         retained_form_secret(h, cx, correct.expose())?;
         h.update(cx, |view, window, cx| {
             view.form.as_ref().unwrap().name.update(cx, |field, cx| {
