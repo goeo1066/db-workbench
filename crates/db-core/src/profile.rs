@@ -167,25 +167,7 @@ impl Profile {
                 "Connection timeout must be 1–120 seconds; query timeout 0–86400 seconds",
             ));
         }
-        if self.driver_class.len() > 512
-            || !self.driver_class.split('.').all(|segment| {
-                let mut chars = segment.chars();
-                chars
-                    .next()
-                    .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_' || ch == '$')
-                    && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$')
-            })
-        {
-            return Err(validation("Enter a fully qualified JDBC driver class name"));
-        }
-        if self.driver_jars.is_empty() || self.driver_jars.len() > 8 {
-            return Err(validation("Register 1–8 JDBC driver JARs"));
-        }
-        for jar in &self.driver_jars {
-            if jar.sha256.len() != 64 || !jar.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(validation("Driver registration is missing its SHA-256"));
-            }
-        }
+        crate::drivers::validate_registration(&self.driver_class, &self.driver_jars)?;
         if self.dialect() == jdbc::SqlDialect::PostgreSql
             && !matches!(
                 self.ssl_mode().as_str(),

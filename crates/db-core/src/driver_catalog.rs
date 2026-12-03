@@ -7,45 +7,77 @@ fn invalid(message: &str) -> CoreError {
     CoreError::Validation(message.into())
 }
 
+type DefinitionRow = (String, String, String, bool, String);
+fn definition_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DefinitionRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+    ))
+}
+fn checked_definition(
+    (id, dbms, name, is_default, body): DefinitionRow,
+) -> CoreResult<DriverDefinition> {
+    let driver: DriverDefinition = serde_json::from_str(&body).map_err(storage)?;
+    driver.validate()?;
+    if driver.id != id
+        || driver.dbms != dbms
+        || driver.name != name
+        || driver.is_default != is_default
+        || driver.revision == 0
+        || driver
+            .driver_jars
+            .iter()
+            .any(|j| j.credential_path.is_some())
+    {
+        return Err(storage("driver catalog row/body mismatch"));
+    }
+    Ok(driver)
+}
 pub(super) fn definitions(connection: &Connection) -> CoreResult<Vec<DriverDefinition>> {
     let mut query = connection
-        .prepare("SELECT body FROM driver_definitions ORDER BY dbms,name,id")
+        .prepare(
+            "SELECT id,dbms,name,is_default,body FROM driver_definitions ORDER BY dbms,name,id",
+        )
         .map_err(storage)?;
     query
-        .query_map([], |row| row.get::<_, String>(0))
+        .query_map([], definition_row)
         .map_err(storage)?
-        .map(|row| {
-            let d: DriverDefinition =
-                serde_json::from_str(&row.map_err(storage)?).map_err(storage)?;
-            d.validate()?;
-            Ok(d)
-        })
+        .map(|row| checked_definition(row.map_err(storage)?))
         .collect()
 }
 fn definition(connection: &Connection, id: &str) -> CoreResult<DriverDefinition> {
-    let text: Option<String> = connection
+    let row = connection
         .query_row(
-            "SELECT body FROM driver_definitions WHERE id=?1",
+            "SELECT id,dbms,name,is_default,body FROM driver_definitions WHERE id=?1",
             [id],
-            |row| row.get(0),
+            definition_row,
         )
         .optional()
         .map_err(storage)?;
-    let d: DriverDefinition = serde_json::from_str(
-        &text.ok_or_else(|| invalid("The selected driver definition no longer exists"))?,
+    checked_definition(
+        row.ok_or_else(|| invalid("The selected driver definition no longer exists"))?,
     )
-    .map_err(storage)?;
-    d.validate()?;
-    Ok(d)
 }
-fn raw_profiles(connection: &Connection) -> CoreResult<Vec<Profile>> {
+pub(super) fn raw_profiles(connection: &Connection) -> CoreResult<Vec<Profile>> {
     let mut query = connection
-        .prepare("SELECT body FROM profiles ORDER BY id")
+        .prepare("SELECT id,body FROM profiles ORDER BY id")
         .map_err(storage)?;
     query
-        .query_map([], |row| row.get::<_, String>(0))
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(storage)?
-        .map(|row| serde_json::from_str(&row.map_err(storage)?).map_err(storage))
+        .map(|row| {
+            let (id, body) = row.map_err(storage)?;
+            let profile: Profile = serde_json::from_str(&body).map_err(storage)?;
+            if profile.id != id {
+                return Err(storage("profile row/body mismatch"));
+            }
+            Ok(profile)
+        })
         .collect()
 }
 fn write_profile(connection: &Connection, profile: &Profile) -> CoreResult<()> {
@@ -193,7 +225,8 @@ fn insert_legacy(connection: &Connection, profile: &Profile) -> CoreResult<Drive
     let number = drivers.iter().filter(|d| d.dbms == dbms).count() + 1;
     let mut candidate = number;
     let name = loop {
-        let name = format!("{dbms} driver {candidate}");
+        let label: String = dbms.chars().take(64).collect();
+        let name = format!("{label} driver {candidate}");
         if !drivers
             .iter()
             .any(|d| d.dbms == dbms && d.name.eq_ignore_ascii_case(&name))
