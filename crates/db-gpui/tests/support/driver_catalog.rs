@@ -351,3 +351,87 @@ async fn catalog_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> Resu
     }
     Ok(())
 }
+
+/// Cross-version identity diagnosis deliberately never initializes GPUI or calls a SecretStore.
+fn catalog_legacy_identity() -> Result<(), String> {
+    let root = stability_directory()?;
+    let database = root.join("state.sqlite3");
+    require(
+        database.is_file(),
+        "Legacy identity needs an existing isolated state database",
+    )?;
+    let record = std::fs::read_to_string(root.join("relocation-previous-credential-key.txt"))
+        .map_err(|e| e.to_string())?;
+    let (id, key) = record
+        .split_once('\n')
+        .ok_or("Missing original credential identity record")?;
+    require(
+        !key.contains('\n') && key.starts_with(&format!("{id}:")),
+        "Invalid original identity record",
+    )?;
+    let before = rusqlite::Connection::open(&database).map_err(|e| e.to_string())?;
+    let version: i64 = before
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    require(matches!(version, 2 | 3), "Unexpected legacy state version")?;
+    let profiles: i64 = before
+        .query_row("SELECT count(*) FROM profiles", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    let synthetic: i64 = before.query_row("SELECT count(*) FROM profiles WHERE id=?1 AND json_extract(body,'$.name')='Remembered login synthetic fixture'", [id], |r| r.get(0)).map_err(|e|e.to_string())?;
+    require(
+        profiles == 1 && synthetic == 1,
+        "Refusing identity migration outside the synthetic legacy fixture",
+    )?;
+    drop(before);
+    // Store::open performs the real migration; no OS-store initialization is involved.
+    let store = Store::open(&database).map_err(|e| e.to_string())?;
+    let profile = verify_relocated_profile()?;
+    require(
+        profile.id.as_bytes() == id.as_bytes()
+            && profile.credential_key().as_bytes() == key.as_bytes(),
+        "Legacy credential identity changed during migration",
+    )?;
+    require(
+        profile.secret_policy == SecretPolicy::OsStore,
+        "Legacy OS credential policy changed",
+    )?;
+    require(
+        store
+            .pending_secret_deletions()
+            .map_err(|e| e.to_string())?
+            .is_empty(),
+        "Migration queued deletion of a preserved credential",
+    )?;
+    let driver_id = profile
+        .driver_id
+        .as_ref()
+        .ok_or("Legacy profile was not linked to a driver")?;
+    let drivers = store.drivers().map_err(|e| e.to_string())?;
+    let driver = drivers
+        .iter()
+        .find(|d| &d.id == driver_id)
+        .ok_or("Migrated driver definition is missing")?;
+    require(
+        driver.dbms == profile.dbms()
+            && driver.driver_class == profile.driver_class
+            && driver.revision == profile.driver_revision
+            && driver.driver_jars.len() == profile.driver_jars.len()
+            && driver
+                .driver_jars
+                .iter()
+                .zip(&profile.driver_jars)
+                .all(|(a, b)| a.path == b.path && a.sha256 == b.sha256),
+        "Migrated catalog does not resolve the current relocated driver",
+    )?;
+    let after = rusqlite::Connection::open(&database).map_err(|e| e.to_string())?;
+    let current: i64 = after
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    require(current == 3, "Catalog migration did not reach schema 3")?;
+    std::fs::write(root.join("catalog-legacy-identity.done"), "passed")
+        .map_err(|e| e.to_string())?;
+    println!(
+        "PASS catalog-legacy-identity: schema {version}->3, exact original credential identity, OS-store policy, empty deletion outbox, current relocated catalog path; no OS secret access"
+    );
+    Ok(())
+}
