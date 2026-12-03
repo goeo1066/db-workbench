@@ -436,6 +436,9 @@ impl MetadataRows {
         match self.value(row, name) {
             Some(Value::Int32(v)) => Some((*v).into()),
             Some(Value::Int64(v)) => Some(*v),
+            // Oracle describes JDBC metadata numbers as NUMBER. The worker
+            // preserves those as BigDecimal.toPlainString(), including scale.
+            Some(Value::Decimal(v)) => metadata_decimal_integer(v),
             _ => None,
         }
     }
@@ -579,4 +582,51 @@ pub fn table_schema_from_metadata(
             Some("Primary-key type cannot be compared exactly; rows are read-only".into());
     }
     Ok(schema)
+}
+
+fn metadata_decimal_integer(value: &str) -> Option<i64> {
+    let integer = match value.split_once('.') {
+        Some((integer, fraction)) => {
+            if fraction.is_empty() || !fraction.bytes().all(|byte| byte == b'0') {
+                return None;
+            }
+            integer
+        }
+        None => value,
+    };
+    integer.parse().ok()
+}
+
+#[cfg(test)]
+mod metadata_number_tests {
+    use super::metadata_decimal_integer;
+
+    #[test]
+    fn decimal_metadata_accepts_only_exact_in_range_integers() {
+        for (value, expected) in [
+            ("2", 2),
+            ("12.000", 12),
+            ("-3.0", -3),
+            ("0.00", 0),
+            ("9223372036854775807.0", i64::MAX),
+            ("-9223372036854775808.00", i64::MIN),
+        ] {
+            assert_eq!(metadata_decimal_integer(value), Some(expected));
+        }
+        for value in [
+            "1.01",
+            "-0.01",
+            "1e2",
+            "NaN",
+            "Infinity",
+            "9223372036854775808",
+            "-9223372036854775809.0",
+            "1.",
+            ".0",
+            "1.0.0",
+            " 1",
+        ] {
+            assert_eq!(metadata_decimal_integer(value), None, "{value}");
+        }
+    }
 }
