@@ -84,10 +84,27 @@ enum MetadataTarget {
     PrimaryKeys(String, String),
 }
 
-struct PendingConnectionAuth { profile: Profile, password: Option<Credentials>, session_only: bool }
-struct PasswordPrompt { tab_id: u64, profile: Profile, input: Entity<InputState>, session_only: bool }
-struct PasswordRequest { tab_id: u64, profile: Profile, reason: &'static str, session_only: bool }
-enum PreparedConnection { Ready(jdbc::RuntimeConfig, Credentials, Option<Credentials>), Prompt(&'static str, bool) }
+struct PendingConnectionAuth {
+    profile: Profile,
+    password: Option<Credentials>,
+    session_only: bool,
+}
+struct PasswordPrompt {
+    tab_id: u64,
+    profile: Profile,
+    input: Entity<InputState>,
+    session_only: bool,
+}
+struct PasswordRequest {
+    tab_id: u64,
+    profile: Profile,
+    reason: &'static str,
+    session_only: bool,
+}
+enum PreparedConnection {
+    Ready(jdbc::RuntimeConfig, Credentials, Option<Credentials>),
+    Prompt(&'static str, bool),
+}
 
 pub struct Workbench {
     focus: FocusHandle,
@@ -398,7 +415,14 @@ impl Workbench {
     }
 
     fn open_connection_form(&mut self, editing: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.storage_busy { self.message("Wait for the current save to finish before switching connection forms.", false, cx); return; }
+        if self.storage_busy {
+            self.message(
+                "Wait for the current save to finish before switching connection forms.",
+                false,
+                cx,
+            );
+            return;
+        }
         let profile = if editing {
             self.selected_profile().unwrap_or_default()
         } else {
@@ -421,31 +445,51 @@ impl Workbench {
     }
 
     fn save_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.storage_busy || self.test_preparing || self.test_worker.is_some() { return; }
-        let Some(form) = &self.form else { return; };
+        if self.storage_busy || self.test_preparing || self.test_worker.is_some() {
+            return;
+        }
+        let Some(form) = &self.form else {
+            return;
+        };
         let draft = match form.draft(cx) {
             Ok(value) => value,
-            Err(error) => { self.message(error.to_string(), true, cx); return; }
+            Err(error) => {
+                self.message(error.to_string(), true, cx);
+                return;
+            }
         };
         let password = Credentials::new(form.password.read(cx).value().to_string());
         let stamp = form.snapshot(cx);
         self.storage_busy = true;
         self.message("Validating connection settings…", false, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let validated = cx.background_spawn(async move { draft.validate_and_register() }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                match validated {
-                    Ok(profile) => {
-                        let password = (!password.expose().is_empty() && profile.dialect() != jdbc::SqlDialect::SQLite).then_some(password);
-                        this.persist_profile(profile, password, stamp, window, cx);
-                    }
-                    Err(error) => { this.storage_busy = false; this.message(error.to_string(), true, cx); }
+            let validated = cx
+                .background_spawn(async move { draft.validate_and_register() })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| match validated {
+                Ok(profile) => {
+                    let password = (!password.expose().is_empty()
+                        && profile.dialect() != jdbc::SqlDialect::SQLite)
+                        .then_some(password);
+                    this.persist_profile(profile, password, stamp, window, cx);
+                }
+                Err(error) => {
+                    this.storage_busy = false;
+                    this.message(error.to_string(), true, cx);
                 }
             });
-        }).detach();
+        })
+        .detach();
     }
 
-    fn persist_profile(&mut self, profile: Profile, password: Option<Credentials>, stamp: [u8; 32], window: &mut Window, cx: &mut Context<Self>) {
+    fn persist_profile(
+        &mut self,
+        profile: Profile,
+        password: Option<Credentials>,
+        stamp: [u8; 32],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let cache = self.credentials.clone();
         let secrets = self.secret_store.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -585,74 +629,179 @@ impl Workbench {
     }
 
     fn connect_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else { return; };
-        if tab.worker.is_some() || tab.busy { return; }
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.worker.is_some() || tab.busy {
+            return;
+        }
         let Some(profile) = tab.profile.clone().or_else(|| self.selected_profile()) else {
-            self.open_connection_form(false, window, cx); return;
+            self.open_connection_form(false, window, cx);
+            return;
         };
         self.prepare_connection(tab.id, profile, Credentials::new(String::new()), false, cx);
     }
 
-    fn show_password_request(&mut self, request: PasswordRequest, window: &mut Window, cx: &mut Context<Self>) {
-        let valid = self.tabs.iter().any(|tab| tab.id == request.tab_id && !tab.busy && tab.worker.is_none()
-            && tab.profile.as_ref().is_some_and(|profile| profile.credential_key() == request.profile.credential_key()));
-        if !valid { return; }
-        let input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Password"));
-        self.password_prompt = Some(PasswordPrompt { tab_id: request.tab_id, profile: request.profile.clone(), input: input.clone(), session_only: request.session_only });
+    fn show_password_request(
+        &mut self,
+        request: PasswordRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let valid = self.tabs.iter().any(|tab| {
+            tab.id == request.tab_id
+                && !tab.busy
+                && tab.worker.is_none()
+                && tab.profile.as_ref().is_some_and(|profile| {
+                    profile.credential_key() == request.profile.credential_key()
+                })
+        });
+        if !valid {
+            return;
+        }
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Password")
+        });
+        self.password_prompt = Some(PasswordPrompt {
+            tab_id: request.tab_id,
+            profile: request.profile.clone(),
+            input: input.clone(),
+            session_only: request.session_only,
+        });
         let weak = cx.entity().downgrade();
         let cancel = weak.clone();
         let initial_focus = std::cell::Cell::new(true);
         let title = format!("Connect to {}", request.profile.name);
         window.open_alert_dialog(cx, move |dialog, window, cx| {
-            if initial_focus.replace(false) { input.focus_handle(cx).focus(window, cx); }
-            let weak = weak.clone(); let cancel = cancel.clone();
-            dialog.title(title.clone()).child(request.reason)
+            if initial_focus.replace(false) {
+                input.focus_handle(cx).focus(window, cx);
+            }
+            let weak = weak.clone();
+            let cancel = cancel.clone();
+            dialog
+                .title(title.clone())
+                .child(request.reason)
                 .child(Input::new(&input).aria_label("Database password"))
-                .show_cancel(true).ok_text("Connect")
-                .on_ok(move |_, window, cx| { let _ = weak.update(cx, |this, cx| this.submit_password_prompt(window, cx)); false })
+                .show_cancel(true)
+                .ok_text("Connect")
+                .on_ok(move |_, window, cx| {
+                    let _ = weak.update(cx, |this, cx| this.submit_password_prompt(window, cx));
+                    false
+                })
                 .on_cancel(move |_, window, cx| {
                     let _ = cancel.update(cx, |this, cx| {
-                        if let Some(prompt) = this.password_prompt.take() { prompt.input.update(cx, |input, cx| input.set_value("", window, cx)); }
+                        if let Some(prompt) = this.password_prompt.take() {
+                            prompt
+                                .input
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                        }
                         cx.notify();
-                    }); true
+                    });
+                    true
                 })
         });
     }
 
     fn submit_password_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(prompt) = self.password_prompt.take() else { return; };
+        let Some(prompt) = self.password_prompt.take() else {
+            return;
+        };
         let password = Credentials::new(prompt.input.read(cx).value().to_string());
-        prompt.input.update(cx, |input, cx| input.set_value("", window, cx));
+        prompt
+            .input
+            .update(cx, |input, cx| input.set_value("", window, cx));
         window.close_dialog(cx);
-        let valid = self.tabs.iter().any(|tab| tab.id == prompt.tab_id && !tab.busy && tab.worker.is_none()
-            && tab.profile.as_ref().is_some_and(|profile| profile.credential_key() == prompt.profile.credential_key()));
-        if !valid { self.message("The target connection changed or its tab closed. Connect again from the worksheet.", true, cx); return; }
-        self.prepare_connection_input(prompt.tab_id, prompt.profile, password, false, true, prompt.session_only, cx);
+        let valid = self.tabs.iter().any(|tab| {
+            tab.id == prompt.tab_id
+                && !tab.busy
+                && tab.worker.is_none()
+                && tab.profile.as_ref().is_some_and(|profile| {
+                    profile.credential_key() == prompt.profile.credential_key()
+                })
+        });
+        if !valid {
+            self.message("The target connection changed or its tab closed. Connect again from the worksheet.", true, cx);
+            return;
+        }
+        self.prepare_connection_input(
+            prompt.tab_id,
+            prompt.profile,
+            password,
+            false,
+            true,
+            prompt.session_only,
+            cx,
+        );
     }
 
-    fn prepare_connection(&mut self, tab_id: u64, profile: Profile, entered: Credentials, test: bool, cx: &mut Context<Self>) {
+    fn prepare_connection(
+        &mut self,
+        tab_id: u64,
+        profile: Profile,
+        entered: Credentials,
+        test: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.prepare_connection_input(tab_id, profile, entered, test, false, false, cx);
     }
 
     #[allow(clippy::too_many_arguments)] // Keeps the existing connection entry point compatible with native workflow tests.
-    fn prepare_connection_input(&mut self, tab_id: u64, profile: Profile, entered: Credentials, test: bool, explicit: bool, session_only: bool, cx: &mut Context<Self>) {
-        if test && (self.test_preparing || self.test_worker.is_some()) { return; }
-        let occupied = self.tabs.iter().filter(|tab| tab.busy || tab.worker.is_some()).count()
+    fn prepare_connection_input(
+        &mut self,
+        tab_id: u64,
+        profile: Profile,
+        entered: Credentials,
+        test: bool,
+        explicit: bool,
+        session_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if test && (self.test_preparing || self.test_worker.is_some()) {
+            return;
+        }
+        let occupied = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.busy || tab.worker.is_some())
+            .count()
             + usize::from(self.test_preparing || self.test_worker.is_some());
         if occupied >= self.preferences.max_active_sessions {
-            self.message(format!("All {} JDBC sessions are in use. Disconnect a worksheet or increase the session limit in Settings.", self.preferences.max_active_sessions), true, cx); return;
+            self.message(format!("All {} JDBC sessions are in use. Disconnect a worksheet or increase the session limit in Settings.", self.preferences.max_active_sessions), true, cx);
+            return;
         }
-        let attempt = if test { self.test_preparing = true; 0 } else {
-            let Some(tab) = self.tab_mut(tab_id) else { return; };
-            if tab.worker.is_some() || tab.busy { return; }
-            tab.busy = true; tab.connection_attempt += 1; tab.connection_auth = None;
-            tab.close_when_idle = false; tab.close_after_disconnect = false;
-            tab.status = "Looking up saved credentials…".into(); tab.profile = Some(profile.clone());
+        let attempt = if test {
+            self.test_preparing = true;
+            0
+        } else {
+            let Some(tab) = self.tab_mut(tab_id) else {
+                return;
+            };
+            if tab.worker.is_some() || tab.busy {
+                return;
+            }
+            tab.busy = true;
+            tab.connection_attempt += 1;
+            tab.connection_auth = None;
+            tab.close_when_idle = false;
+            tab.close_after_disconnect = false;
+            tab.status = "Looking up saved credentials…".into();
+            tab.profile = Some(profile.clone());
             tab.connection_attempt
         };
-        let cache = self.credentials.clone(); let secrets = self.secret_store.clone();
+        let cache = self.credentials.clone();
+        let secrets = self.secret_store.clone();
         let preparing_profile = profile.clone();
-        self.message(if test { "Testing connection…" } else { "Preparing isolated JDBC session…" }, false, cx);
+        self.message(
+            if test {
+                "Testing connection…"
+            } else {
+                "Preparing isolated JDBC session…"
+            },
+            false,
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             let prepared = cx.background_spawn(async move {
                 let profile = preparing_profile;
@@ -705,8 +854,14 @@ impl Workbench {
         }).detach();
     }
 
-    fn remember_connected_password(&mut self, profile: Profile, password: Credentials, cx: &mut Context<Self>) {
-        let cache = self.credentials.clone(); let secrets = self.secret_store.clone();
+    fn remember_connected_password(
+        &mut self,
+        profile: Profile,
+        password: Credentials,
+        cx: &mut Context<Self>,
+    ) {
+        let cache = self.credentials.clone();
+        let secrets = self.secret_store.clone();
         cx.spawn(async move |this, cx| {
             let saved = cx.background_spawn(async move {
                 let mut store = Store::open_default()?;
@@ -1127,7 +1282,9 @@ impl Workbench {
                 }
                 match event.kind {
                     core::EventKind::Connected { capabilities } => {
-                        if let Some(auth) = tab.connection_auth.take() && let Some(password) = auth.password {
+                        if let Some(auth) = tab.connection_auth.take()
+                            && let Some(password) = auth.password
+                        {
                             verified_passwords.push((auth.profile, password));
                         }
                         tab.capabilities = capabilities;
@@ -1205,7 +1362,9 @@ impl Workbench {
                         };
                     }
                     core::EventKind::Failed(error) => {
-                        if let Some(auth) = tab.connection_auth.take() && core::authentication_rejected(&auth.profile, &error) {
+                        if let Some(auth) = tab.connection_auth.take()
+                            && core::authentication_rejected(&auth.profile, &error)
+                        {
                             authentication_prompts.push(PasswordRequest { tab_id: tab.id, profile: auth.profile, reason: "Authentication failed. Check the user name and enter the password again.", session_only: auth.session_only });
                         }
                         tab.metadata_result_id = None;
@@ -1273,12 +1432,18 @@ impl Workbench {
                 }
                 core::EventKind::Failed(error) => {
                     self.test_worker = None;
-                    self.message(format!("Connection test failed: {error}. The password was not changed."), true, cx);
+                    self.message(
+                        format!("Connection test failed: {error}. The password was not changed."),
+                        true,
+                        cx,
+                    );
                 }
                 _ => {}
             }
         }
-        for (profile, password) in verified_passwords { self.remember_connected_password(profile, password, cx); }
+        for (profile, password) in verified_passwords {
+            self.remember_connected_password(profile, password, cx);
+        }
         self.password_requests.extend(authentication_prompts);
         if !window.has_active_dialog(cx) {
             self.password_prompt = None;
