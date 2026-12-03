@@ -3,11 +3,7 @@ fn fixture_var(name: &str) -> Result<String, String> {
     std::env::var(name).map_err(|_| format!("Missing fixture variable {name}"))
 }
 
-fn prepare_postgres() -> Result<(), String> {
-    let state = stability_directory()?;
-    if state.join("state.sqlite3").exists() {
-        return Err("PostgreSQL worksheet test needs a new synthetic state directory".into());
-    }
+fn postgres_fixture_profile() -> Result<Profile, String> {
     let url = fixture_var("JDBC_TEST_URL")?;
     require(
         url.starts_with("jdbc:postgresql://localhost:")
@@ -27,6 +23,15 @@ fn prepare_postgres() -> Result<(), String> {
     profile
         .public_properties
         .insert("sslrootcert".into(), fixture_var("JDBC_TEST_SSLROOTCERT")?);
+    Ok(profile)
+}
+
+fn prepare_postgres() -> Result<(), String> {
+    let state = stability_directory()?;
+    if state.join("state.sqlite3").exists() {
+        return Err("PostgreSQL worksheet test needs a new synthetic state directory".into());
+    }
+    let profile = postgres_fixture_profile()?;
     let mut store = Store::open(state.join("state.sqlite3")).map_err(|e| e.to_string())?;
     store.save_profile(&profile).map_err(|e| e.to_string())
 }
@@ -37,6 +42,7 @@ async fn submit_fixture_password(
     password: &str,
 ) -> Result<(), String> {
     h.action(cx, Connect).await?;
+    wait_password_dialog(h, cx).await?;
     // Mount the dialog and register its input handler on an occluded test window.
     h.handle
         .update(cx, |_, window, cx| window.draw(cx).clear(cx))
@@ -49,7 +55,8 @@ async fn submit_fixture_password(
             .as_input()
             .ok_or("The connect dialog did not focus its password field")?;
         let mut input = ElementInputHandler::new(window.bounds(), field.clone());
-        input.replace_text_in_range(None, password, window, cx);
+        let length = field.read(cx).value().encode_utf16().count();
+        input.replace_text_in_range(Some(0..length), password, window, cx);
         Ok::<_, String>(())
     })??;
     h.key_chord(cx, "enter").await

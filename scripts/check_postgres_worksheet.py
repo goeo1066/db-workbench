@@ -45,6 +45,35 @@ def run(runtime: Path, executable: Path | None, report: Path | None):
             report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
         if not passed:
             raise RuntimeError("Native PostgreSQL worksheet did not pass")
+    subprocess.run(["cargo", "test", "--locked", "-p", "db-core", "--test", "native_secrets",
+                    "native_secret_survives_fresh_process", "--", "--ignored", "--exact"],
+                   cwd=ROOT, env=env, check=True, timeout=120)
+    with tempfile.TemporaryDirectory(prefix="db-workbench-remembered-") as isolated:
+        env["DB_WORKBENCH_STATE_DIR"] = isolated
+        command = ([str(executable.resolve())] if executable else [
+            "cargo", "test", "--locked", "-p", "db-gpui", "--features", "ui-integration-tests",
+            "--test", "native_workflow", "--",
+        ])
+        phases = []
+        try:
+            for phase in ("remembered-form", "remembered-restart", "remembered-stale", "remembered-restart", "remembered-store-failure"):
+                marker = Path(isolated) / (phase + ".done")
+                marker.unlink(missing_ok=True)
+                process = subprocess.run(command + ["--phase", phase], cwd=ROOT, env=env,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=180)
+                print(process.stdout.replace(env["JDBC_TEST_PASSWORD"], "[redacted]"), flush=True)
+                if process.returncode or not marker.is_file():
+                    raise RuntimeError("Native remembered-login phase failed: " + phase)
+                phases.append(phase)
+        finally:
+            cleanup = subprocess.run(command + ["--phase", "remembered-cleanup"], cwd=ROOT, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=60)
+            if cleanup.returncode:
+                raise RuntimeError("Synthetic OS credential cleanup failed")
+        if report:
+            evidence["remembered_login"] = {"status": "pass", "phases": phases,
+                "native_store_fresh_process": "pass", "scope": "same fixture binary identity, synthetic OS entry, loopback PostgreSQL; injected store-write failure"}
+            report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -238,6 +238,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         storage_retry_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
     }
+    if phase.starts_with("remembered-") {
+        remembered_case(&h, cx, &phase).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "postgres" {
         postgres_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
@@ -911,6 +915,13 @@ fn finish_phase(h: &NativeHarness, phase: &str, cx: &mut AsyncApp) -> Result<(),
 pub fn native_test_main() {
     let phase = std::env::args().skip_while(|arg| arg != "--phase").nth(1);
     if let Some(phase) = phase {
+        if phase == "remembered-cleanup" {
+            cleanup_remembered().expect("synthetic credential cleanup");
+            return;
+        }
+        if phase == "remembered-stale" {
+            seed_stale_remembered().expect("synthetic stale credential");
+        }
         if phase == "postgres" {
             prepare_postgres().expect("isolated loopback PostgreSQL fixtures");
         }
