@@ -2,6 +2,19 @@
 
 2026-12-03 알파 검수 기록. 1단계 원문 요구사항을 순서대로 확인하고, 2단계 제품 동작 및 3단계 참고 UX와 대조했다. 시험 근거와 남은 검증을 함께 기록한다.
 
+## 다음 개발판 검수 대기
+
+| 목표 | 현재 판정 | 구현 뒤 첨부할 증거 |
+|---|---|---|
+| IDE-TX | NOT_RUN | 초기 모드 확인, 첫 쓰기의 독립 세션 가시성, 연결 단절 후 재전송 0회 |
+| IDE-MC | NOT_RUN | 양 OS 실제 IME·Undo·Redo·포커스, 부하 중 원문과 성능 기록 |
+| IDE-CELL | NOT_RUN | 독립 세션의 Apply·Commit·Rollback 관찰, 복합키·동시 수정·원자성 |
+| IDE-REF | NOT_RUN | Oracle 19c와 26ai 각각에서 OUT·함수·페이지 이동·자원 정리 |
+
+이번 기획 검토에서는 [1단계 목표](01-goals-and-tests.md), [2단계 동작 및 시험](WORKSHEET-EDITING-PLAN.ko.md), [3단계 비교 및 범위 조정](03-reference-review.md)을 대조했다. 아래는 기존 알파의 검수 결과다.
+
+## 기존 알파 검수
+
 | 요구 ID | 요구사항 | 판정 | 확인 근거와 남은 범위 |
 |---|---|---|---|
 | REQ-3-01 | `db-core`는 GPUI 타입, 윈도, 이벤트 루프에 의존하지 않는다. | 구조 확인 | db-core의 Cargo dependencies에 GPUI가 없고 UI 없이 코어 테스트가 실행된다. |
