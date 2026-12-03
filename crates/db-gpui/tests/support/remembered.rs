@@ -13,6 +13,21 @@ fn cleanup_remembered() -> Result<(), String> {
     let profiles = Store::open_default()
         .and_then(|store| store.profiles())
         .map_err(|e| e.to_string())?;
+    let previous_key = stability_directory()?.join("relocation-previous-credential-key.txt");
+    if previous_key.is_file() {
+        let data = std::fs::read_to_string(previous_key).map_err(|e| e.to_string())?;
+        let (profile_id, key) = data
+            .split_once('\n')
+            .ok_or("Invalid fixture cleanup record")?;
+        require(!key.contains('\n'), "Invalid fixture cleanup key")?;
+        require(
+            profiles.iter().any(|profile| {
+                profile.id == profile_id && profile.name == "Remembered login synthetic fixture"
+            }) && key.starts_with(&format!("{profile_id}:")),
+            "Unexpected relocation cleanup key",
+        )?;
+        core::SecretStore::delete(&NativeSecrets, &key).map_err(|e| e.to_string())?;
+    }
     for profile in profiles {
         require(
             matches!(
@@ -299,6 +314,15 @@ async fn remembered_case(h: &NativeHarness, cx: &mut AsyncApp, phase: &str) -> R
         println!(
             "PASS remembered-store-failure: successful DB session and existing OS credential survive injected save failure"
         );
+    } else if phase == "remembered-relocate" {
+        relocate_remembered_driver(h, cx).await?;
+    } else if phase == "remembered-relocated-restart" {
+        verify_relocated_profile()?;
+        automatic_remembered_connect(h, cx).await?;
+        disconnected_fixture(h, cx).await?;
+        println!(
+            "PASS remembered-relocated-restart: new process uses relocated Unicode JAR and saved OS credential without prompt"
+        );
     } else if phase == "remembered-offline-save" {
         let mut profile = postgres_fixture_profile()?;
         profile.name = "Offline save synthetic fixture".into();
@@ -357,4 +381,108 @@ impl core::SecretStore for RememberedSetFailure {
     fn delete(&self, key: &str) -> core::CoreResult<()> {
         core::SecretStore::delete(&NativeSecrets, key)
     }
+}
+
+fn relocated_driver_path() -> Result<PathBuf, String> {
+    Ok(stability_directory()?
+        .join("이동한 JDBC drivers")
+        .join("복사본 PostgreSQL driver.jar"))
+}
+fn verify_relocated_profile() -> Result<Profile, String> {
+    let profile = remembered_profile()?;
+    let expected =
+        core::DriverJar::register(relocated_driver_path()?).map_err(|e| e.to_string())?;
+    require(
+        profile.driver_jars.len() == 1
+            && profile.driver_jars[0].path == expected.path
+            && profile.driver_jars[0].sha256 == expected.sha256,
+        "Saved profile did not register the relocated canonical driver path/hash",
+    )?;
+    require(
+        !stability_directory()?
+            .join("fixture driver original/postgresql-original.jar")
+            .exists(),
+        "Fixture-owned original driver remains readable",
+    )?;
+    Ok(profile)
+}
+async fn relocate_remembered_driver(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), String> {
+    let original = remembered_profile()?;
+    require(
+        original.secret_policy == SecretPolicy::OsStore && original.driver_jars.len() == 1,
+        "Relocation needs the saved OS-store fixture profile",
+    )?;
+    let private_root = stability_directory()?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let source = &original.driver_jars[0].path;
+    let owned_original = private_root.join("fixture driver original/postgresql-original.jar");
+    require(
+        source == &owned_original && source.starts_with(&private_root) && source.is_file(),
+        "Refusing to move a driver outside the private fixture",
+    )?;
+    let destination = relocated_driver_path()?;
+    std::fs::create_dir_all(destination.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::copy(source, &destination).map_err(|e| e.to_string())?;
+    let relocated = core::DriverJar::register(&destination).map_err(|e| e.to_string())?;
+    require(
+        relocated.sha256 == original.driver_jars[0].sha256,
+        "Relocated driver bytes changed",
+    )?;
+    std::fs::write(
+        private_root.join("relocation-previous-credential-key.txt"),
+        format!("{}\n{}", original.id, original.credential_key()),
+    )
+    .map_err(|e| e.to_string())?;
+    // Only the fixture-owned original is removed. The shared CI JAR is untouched.
+    std::fs::remove_file(source).map_err(|e| e.to_string())?;
+    h.action(cx, EditConnection).await?;
+    h.wait(cx, "saved connection edit form", |view, _| {
+        view.form.is_some()
+    })
+    .await?;
+    retained_form_secret(h, cx, "")?;
+    h.update(cx, |view, window, cx| {
+        let form = view.form.as_ref().unwrap();
+        let length = form.jars.read(cx).value().encode_utf16().count();
+        let mut input = ElementInputHandler::new(window.bounds(), form.jars.clone());
+        input.replace_text_in_range(Some(0..length), destination.to_str().unwrap(), window, cx);
+        view.test_connection(window, cx);
+    })?;
+    h.wait(
+        cx,
+        "relocated driver Test with untouched blank password",
+        |view, _| {
+            !view.storage_busy
+                && !view.test_preparing
+                && view.test_worker.is_none()
+                && view.status.contains("Connection test succeeded")
+        },
+    )
+    .await?;
+    retained_form_secret(h, cx, "")?;
+    require(
+        remembered_profile()?.driver_jars == original.driver_jars,
+        "Test unexpectedly saved the edited driver path",
+    )?;
+    h.update(cx, |view, window, cx| view.save_connection(window, cx))?;
+    h.wait(cx, "relocated connection saved", |view, _| {
+        !view.storage_busy && view.form.is_none()
+    })
+    .await?;
+    let saved = verify_relocated_profile()?;
+    require(
+        saved.credential_key() == original.credential_key(),
+        "Driver relocation changed the existing credential identity",
+    )?;
+    require(
+        saved.jdbc_url == original.jdbc_url,
+        "Driver-only edit rewrote the JDBC URL",
+    )?;
+    automatic_remembered_connect(h, cx).await?;
+    disconnected_fixture(h, cx).await?;
+    println!(
+        "PASS remembered-relocate: Edit blank password, removed private original, byte-identical Unicode JAR Test/Save and SELECT1"
+    );
+    Ok(())
 }

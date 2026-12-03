@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,13 +51,19 @@ def run(runtime: Path, executable: Path | None, report: Path | None):
                    cwd=ROOT, env=env, check=True, timeout=120)
     with tempfile.TemporaryDirectory(prefix="db-workbench-remembered-") as isolated:
         env["DB_WORKBENCH_STATE_DIR"] = isolated
+        # Every destructive relocation below concerns this private copy only.
+        original = Path(isolated) / "fixture driver original" / "postgresql-original.jar"
+        original.parent.mkdir()
+        shutil.copy2(env["JDBC_TEST_DRIVER_JAR"], original)
+        env["JDBC_TEST_DRIVER_JAR"] = str(original)
+        relocated = Path(isolated) / "이동한 JDBC drivers" / "복사본 PostgreSQL driver.jar"
         command = ([str(executable.resolve())] if executable else [
             "cargo", "test", "--locked", "-p", "db-gpui", "--features", "ui-integration-tests",
             "--test", "native_workflow", "--",
         ])
         phases = []
         try:
-            for phase in ("remembered-form", "remembered-restart", "remembered-stale", "remembered-restart", "remembered-store-failure", "remembered-offline-save"):
+            for phase in ("remembered-form", "remembered-restart", "remembered-stale", "remembered-restart", "remembered-store-failure", "remembered-relocate", "remembered-relocated-restart", "remembered-offline-save"):
                 marker = Path(isolated) / (phase + ".done")
                 marker.unlink(missing_ok=True)
                 process = subprocess.run(command + ["--phase", phase], cwd=ROOT, env=env,
@@ -65,6 +72,10 @@ def run(runtime: Path, executable: Path | None, report: Path | None):
                 if process.returncode or not marker.is_file():
                     raise RuntimeError("Native remembered-login phase failed: " + phase)
                 phases.append(phase)
+                if phase == "remembered-relocate":
+                    if original.exists() or not relocated.is_file():
+                        raise RuntimeError("Private driver relocation did not finish")
+                    env["JDBC_TEST_DRIVER_JAR"] = str(relocated)
         finally:
             cleanup = subprocess.run(command + ["--phase", "remembered-cleanup"], cwd=ROOT, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=60)
