@@ -1,5 +1,22 @@
 // Driver catalog controllers live in the Workbench module so connection forms and
 // native workflow tests use the same entry points as the visible buttons.
+struct DriverFormRefresh {
+    profile_id: String,
+    selection_stamp: [u8; 32],
+    choose_default: bool,
+}
+
+fn vendor_driver_class(dbms: &str) -> Option<&'static str> {
+    match dbms {
+        "postgresql" => Some("org.postgresql.Driver"),
+        "oracle" => Some("oracle.jdbc.OracleDriver"),
+        "sqlite" => Some("org.sqlite.JDBC"),
+        "neo4j" => Some("org.neo4j.jdbc.Neo4jDriver"),
+        "cassandra" => Some("com.ing.data.cassandra.jdbc.CassandraDriver"),
+        _ => None,
+    }
+}
+
 impl Workbench {
     fn open_driver_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.storage_busy || self.driver_saving {
@@ -14,6 +31,18 @@ impl Workbench {
     }
 
     fn refresh_drivers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_driver_catalog(None, window, cx);
+    }
+
+    fn refresh_driver_catalog(
+        &mut self,
+        default_target: Option<DriverFormRefresh>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if default_target.is_some() {
+            self.driver_form_refresh = default_target;
+        }
         if self.driver_loading || self.driver_saving || self.storage_busy {
             return;
         }
@@ -25,10 +54,28 @@ impl Workbench {
                     Ok::<_, core::CoreError>((store.drivers()?, store.profiles()?))
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.driver_loading = false;
                 match loaded {
-                    Ok((drivers, profiles)) => this.accept_driver_catalog(drivers, profiles),
+                    Ok((drivers, profiles)) => {
+                        this.accept_driver_catalog(drivers, profiles);
+                        if let Some(target) = this.driver_form_refresh.take()
+                            && this.form.as_ref().is_some_and(|form| {
+                                form.base.id == target.profile_id
+                                    && form.driver_selection_snapshot(cx) == target.selection_stamp
+                            })
+                        {
+                            if target.choose_default {
+                                this.apply_default_driver(window, cx);
+                            } else if let Some(id) = this
+                                .form
+                                .as_ref()
+                                .and_then(|form| form.base.driver_id.clone())
+                            {
+                                this.select_driver(Some(id), window, cx);
+                            }
+                        }
+                    }
                     Err(error) => this.message(error.to_string(), true, cx),
                 }
                 cx.notify();
@@ -69,12 +116,60 @@ impl Workbench {
         };
         if let Some(driver) = driver {
             self.driver_form = Some(DriverForm::new(driver, window, cx));
+            let vendor = self.driver_form.as_ref().unwrap().vendor.clone();
+            cx.subscribe_in(
+                &vendor,
+                window,
+                |this, emitter, event: &InputEvent, window, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
+                    }
+                    let Some(form) = &mut this.driver_form else {
+                        return;
+                    };
+                    if form.base.revision != 0 || form.vendor.entity_id() != emitter.entity_id() {
+                        return;
+                    }
+                    let vendor = form.vendor.read(cx).value();
+                    let current = form.class.read(cx).value();
+                    let conventional = ["postgresql", "oracle", "sqlite", "neo4j", "cassandra"]
+                        .into_iter()
+                        .filter_map(vendor_driver_class)
+                        .any(|class| class == current.as_ref());
+                    if (current.is_empty() || conventional)
+                        && let Some(class) = vendor_driver_class(vendor.trim())
+                    {
+                        form.class
+                            .update(cx, |field, cx| field.set_value(class, window, cx));
+                    }
+                    cx.notify();
+                },
+            )
+            .detach();
             self.driver_form
                 .as_ref()
                 .unwrap()
                 .name
                 .focus_handle(cx)
                 .focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn select_driver_vendor(
+        &mut self,
+        dbms: &str,
+        class: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(form) = &mut self.driver_form
+            && form.base.revision == 0
+        {
+            form.vendor
+                .update(cx, |field, cx| field.set_value(dbms, window, cx));
+            form.class
+                .update(cx, |field, cx| field.set_value(class, window, cx));
         }
         cx.notify();
     }
@@ -197,7 +292,16 @@ impl Workbench {
     }
 
     fn select_driver(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let driver = id.and_then(|id| self.drivers.iter().find(|driver| driver.id == id));
+        let driver = match id {
+            Some(id) => {
+                let Some(driver) = self.drivers.iter().find(|driver| driver.id == id) else {
+                    self.message("This driver is no longer available. Refresh Drivers and choose an installed version.", true, cx);
+                    return;
+                };
+                Some(driver)
+            }
+            None => None,
+        };
         if let Some(form) = &mut self.form {
             form.select_driver(driver, window, cx);
         }
@@ -233,7 +337,7 @@ impl Workbench {
             });
         let description = selected.as_ref().and_then(|id| self.drivers.iter().find(|driver| &driver.id == id))
             .map(|driver| format!("{} · {} JARs · Shared definition. Edit in Drivers to update every linked connection.", driver.driver_class, driver.driver_jars.len()))
-            .unwrap_or_else(|| if selected.is_some() { "Driver definition unavailable. Refresh Drivers or select a local alternative.".into() } else { "Manual JAR paths apply only to this connection.".into() });
+            .unwrap_or_else(|| if selected.is_some() { "Driver definition unavailable. Refresh Drivers or select a local alternative.".into() } else { "Saving JAR paths registers a reusable driver. It does not edit an existing shared definition.".into() });
         div()
             .v_flex()
             .gap_2()
@@ -259,13 +363,20 @@ impl Workbench {
                 div().flex().flex_wrap().gap_2().children(options).child(
                     Button::new("manual-connection-driver")
                         .small()
-                        .label("Manual / connection only")
+                        .label("Enter JAR paths…")
                         .selected(selected.is_none())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.select_driver(None, window, cx)),
                         ),
                 ),
             )
+            .when(self.driver_loading, |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .child("Refreshing installed driver versions…"),
+                )
+            })
             .child(
                 div()
                     .text_xs()
@@ -335,7 +446,17 @@ impl Workbench {
             div().v_flex().gap_3().border_t_1().border_color(cx.theme().border).pt_4()
                 .child(div().font_semibold().child(if existing { "Edit shared driver" } else { "Register driver" }))
                 .child(Self::field("Name / version", form.name.clone(), cx))
-                .child(Self::field("DBMS (JDBC subprotocol, e.g. postgresql, oracle, sqlite)", form.vendor.clone(), cx))
+                .when(!existing, |el| el.child(div().flex().flex_wrap().gap_2().children([
+                    ("postgresql", "org.postgresql.Driver"),
+                    ("oracle", "oracle.jdbc.OracleDriver"),
+                    ("sqlite", "org.sqlite.JDBC"),
+                    ("neo4j", "org.neo4j.jdbc.Neo4jDriver"),
+                    ("cassandra", "com.ing.data.cassandra.jdbc.CassandraDriver"),
+                ].into_iter().enumerate().map(|(index, (vendor, class))| Button::new(("driver-vendor", index)).small().label(vendor)
+                    .on_click(cx.listener(move |this, _, window, cx| this.select_driver_vendor(vendor, class, window, cx)))))))
+                .child(div().v_flex().gap_1().child("DBMS / JDBC subprotocol")
+                    .child(Input::new(&form.vendor).aria_label("Driver DBMS").disabled(existing)))
+                .when(existing, |el| el.child(div().text_xs().text_color(cx.theme().muted_foreground).child("DBMS cannot change on an existing definition. Register a new driver for another DBMS.")))
                 .child(Self::field("Driver class", form.class.clone(), cx))
                 .child(div().flex().justify_between().items_center().child("Ordered local JAR paths")
                     .child(Button::new("browse-driver-jars").small().label("Choose files…").disabled(busy).on_click(cx.listener(|this, _, window, cx| this.browse_driver_jars(window, cx)))))
@@ -358,7 +479,7 @@ impl Workbench {
                 .child(div().flex().gap_2()
                     .child(Button::new("new-driver").primary().label("Register driver").disabled(busy).on_click(cx.listener(|this, _, window, cx| this.edit_driver(None, window, cx))))
                     .child(Button::new("refresh-driver-catalog").label("Refresh").disabled(busy).on_click(cx.listener(|this, _, window, cx| this.refresh_drivers(window, cx)))))
-                .when(self.drivers.is_empty(), |el| el.child(div().text_sm().child(if self.driver_loading { "Loading local drivers…" } else { "No shared drivers yet. Register a driver or use manual paths in a connection." })))
+                .when(self.drivers.is_empty(), |el| el.child(div().text_sm().child(if self.driver_loading { "Loading local drivers…" } else { "No shared drivers yet. Register a driver or enter JAR paths in a connection." })))
                 .children(rows)
                 .children(editor))
             .into_any_element()
