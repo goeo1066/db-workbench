@@ -1,3 +1,4 @@
+const CELL_WHITESPACE: &str = "old\r\n\tline\nend";
 fn prepare_table_data_fixture() -> Result<(), String> {
     let root = stability_directory()?;
     require(
@@ -56,7 +57,7 @@ async fn native_stage_cell(
     cx: &mut AsyncApp,
     row: usize,
     col: usize,
-    text: &str,
+    text: Option<&str>,
 ) -> Result<(), String> {
     h.update(cx, |v, w, cx| {
         let grid = v.active_tab().unwrap().grid.clone();
@@ -68,9 +69,17 @@ async fn native_stage_cell(
         .await?;
     h.update(cx, |v, w, cx| {
         let input = v.cell_editor.as_ref().unwrap().input.clone();
-        let len = input.read(cx).value().encode_utf16().count();
-        let mut handler = ElementInputHandler::new(w.bounds(), input);
-        handler.replace_text_in_range(Some(0..len), text, w, cx);
+        if let Some(text) = text {
+            let len = input.read(cx).value().encode_utf16().count();
+            let mut handler = ElementInputHandler::new(w.bounds(), input);
+            handler.replace_text_in_range(Some(0..len), text, w, cx);
+        } else {
+            assert_eq!(
+                input.read(cx).value().as_ref(),
+                if row == 0 { CELL_WHITESPACE } else { "" },
+                "Opening the editor must preserve CRLF, LF and tabs exactly"
+            );
+        }
     })?;
     h.key_chord(cx, "enter").await?;
     h.wait(cx, "Enter stages cell draft", |v, _| {
@@ -107,7 +116,7 @@ async fn table_data_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Str
     h.sql(cx,"CREATE TABLE \"cell fixture\"(a INTEGER,b INTEGER,note TEXT,qty INTEGER CHECK(qty>0),PRIMARY KEY(a,b))").await?;
     h.sql(
         cx,
-        "INSERT INTO \"cell fixture\" VALUES(1,1,'old',1),(1,2,NULL,2)",
+        "INSERT INTO \"cell fixture\" VALUES(1,1,'old'||char(13)||char(10)||char(9)||'line'||char(10)||'end',1),(1,2,NULL,2)",
     )
     .await?;
     h.action(cx, Commit).await?;
@@ -136,12 +145,27 @@ async fn table_data_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Str
         })?,
         "Composite key not loaded",
     )?;
-    native_stage_cell(h, cx, 0, 2, "한글 ' draft").await?;
+    native_stage_cell(h, cx, 0, 2, None).await?;
+    native_stage_cell(h, cx, 1, 2, None).await?;
+    require(
+        h.update(cx, |v, _, _| {
+            v.active_tab()
+                .unwrap()
+                .table_data
+                .as_ref()
+                .unwrap()
+                .drafts
+                .is_empty()
+        })?,
+        "Keeping untouched multiline text must not create a draft",
+    )?;
+    native_stage_cell(h, cx, 0, 2, Some("한글 ' draft\r\n\tsecond\nend")).await?;
     require(
         h.update(cx, |v, _, cx| {
             let t = v.active_tab().unwrap();
             t.table_data.as_ref().unwrap().drafts.len() == 1
-                && t.grid.read(cx).delegate().buffer.rows()[0][2] == jdbc::Value::Text("old".into())
+                && t.grid.read(cx).delegate().buffer.rows()[0][2]
+                    == jdbc::Value::Text(CELL_WHITESPACE.into())
         })?,
         "Draft overwrote the original snapshot",
     )?;
@@ -163,7 +187,7 @@ async fn table_data_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Str
     .await?;
     require(
         table_observe(h, cx, "SELECT note FROM \"cell fixture\" WHERE b=1").await?
-            == vec![vec![jdbc::Value::Text("old".into())]],
+            == vec![vec![jdbc::Value::Text(CELL_WHITESPACE.into())]],
         "Apply implicitly committed",
     )?;
     h.action(cx, Commit).await?;
@@ -173,7 +197,9 @@ async fn table_data_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Str
     .await?;
     require(
         table_observe(h, cx, "SELECT note FROM \"cell fixture\" WHERE b=1").await?
-            == vec![vec![jdbc::Value::Text("한글 ' draft".into())]],
+            == vec![vec![jdbc::Value::Text(
+                "한글 ' draft\r\n\tsecond\nend".into(),
+            )]],
         "Commit did not expose applied cell",
     )?;
     h.update(cx, |v, _, cx| v.refresh_table_data(cx))?;
@@ -182,8 +208,8 @@ async fn table_data_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Str
             .is_some_and(|t| !t.busy && t.table_data.as_ref().is_some_and(|d| !d.stale))
     })
     .await?;
-    native_stage_cell(h, cx, 0, 2, "must roll back").await?;
-    native_stage_cell(h, cx, 1, 3, "-1").await?;
+    native_stage_cell(h, cx, 0, 2, Some("must roll back")).await?;
+    native_stage_cell(h, cx, 1, 3, Some("-1")).await?;
     h.update(cx, |v, _, cx| v.apply_table_drafts(cx))?;
     h.wait(cx, "constraint failure retains drafts", |v, _| {
         v.active_tab().is_some_and(|t| {
@@ -193,7 +219,9 @@ async fn table_data_case(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Str
     .await?;
     require(
         table_observe(h, cx, "SELECT note FROM \"cell fixture\" WHERE b=1").await?
-            == vec![vec![jdbc::Value::Text("한글 ' draft".into())]],
+            == vec![vec![jdbc::Value::Text(
+                "한글 ' draft\r\n\tsecond\nend".into(),
+            )]],
         "Failed Apply partially changed data",
     )?;
     h.action(cx, Commit).await?;
