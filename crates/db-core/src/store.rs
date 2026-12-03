@@ -270,22 +270,31 @@ impl Store {
         Ok(profiles)
     }
     pub fn save_profile(&mut self, profile: &Profile) -> CoreResult<()> {
+        self.save_registered_profile(profile).map(|_| ())
+    }
+    /// Return the saved profile with its registered credential binding.
+    pub fn save_registered_profile(&mut self, profile: &Profile) -> CoreResult<Profile> {
         profile.validate()?;
-        let body = serde_json::to_string(profile).map_err(storage)?;
+        let mut profile = profile.clone();
+        for jar in &mut profile.driver_jars {
+            jar.credential_path = None;
+        }
         let tx = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
-        let old: Option<String> = tx
-            .query_row(
-                "SELECT body FROM profiles WHERE id=?1",
-                [&profile.id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(storage)?;
-        if let Some(old) = old {
-            let old: Profile = serde_json::from_str(&old).map_err(storage)?;
+        if let Some(old) = registered_profile(&tx, &profile.id)? {
+            if old.secret_policy == profile.secret_policy
+                && profile.secret_policy != SecretPolicy::Never
+                && old.same_credential_target(&profile)
+            {
+                for (jar, previous) in profile.driver_jars.iter_mut().zip(&old.driver_jars) {
+                    let original = previous.credential_path.as_ref().unwrap_or(&previous.path);
+                    if &jar.path != original {
+                        jar.credential_path = Some(original.clone());
+                    }
+                }
+            }
             if old.secret_policy == SecretPolicy::OsStore
                 && (old.credential_key() != profile.credential_key()
                     || profile.secret_policy != SecretPolicy::OsStore)
@@ -297,12 +306,14 @@ impl Store {
                 .map_err(storage)?;
             }
         }
+        let body = serde_json::to_string(&profile).map_err(storage)?;
         tx.execute(
             "INSERT INTO profiles VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
             params![profile.id, body],
         )
         .map_err(storage)?;
-        tx.commit().map_err(storage)
+        tx.commit().map_err(storage)?;
+        Ok(profile)
     }
     pub fn delete_profile(&mut self, id: &str) -> CoreResult<()> {
         let tx = self
@@ -373,13 +384,15 @@ impl Store {
             rusqlite::TransactionBehavior::Immediate,
         )
         .map_err(storage)?;
-        if !registered_identity(&tx, profile)?
-            || (profile.secret_policy == SecretPolicy::OsStore
-                && queued(&tx, &profile.credential_key())?)
+        let Some(registered) = registered_credentials(&tx, profile)? else {
+            return Ok(None);
+        };
+        if registered.secret_policy == SecretPolicy::OsStore
+            && queued(&tx, &registered.credential_key())?
         {
             return Ok(None);
         }
-        cache.retrieve(profile, secrets)
+        cache.retrieve(&registered, secrets)
     }
     /// Replace a retired credential only after clearing its previous value.
     pub fn remember_password(
@@ -393,13 +406,13 @@ impl Store {
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
-        if !registered_identity(&tx, profile)? {
+        let Some(registered) = registered_credentials(&tx, profile)? else {
             return Err(CoreError::Validation(
                 "Save this connection profile before storing its password".into(),
             ));
-        }
-        cache.retain_profile(profile);
-        let key = profile.credential_key();
+        };
+        cache.retain_profile(&registered);
+        let key = registered.credential_key();
         if profile.secret_policy == SecretPolicy::OsStore && queued(&tx, &key)? {
             secrets.delete(&key)?;
             tx.execute(
@@ -408,7 +421,7 @@ impl Store {
             )
             .map_err(storage)?;
         }
-        cache.remember(profile, password, secrets)?;
+        cache.remember(&registered, password, secrets)?;
         tx.commit().map_err(storage)
     }
     pub fn preferences(&self) -> CoreResult<Preferences> {
@@ -535,23 +548,25 @@ fn queued(connection: &Connection, key: &str) -> CoreResult<bool> {
         )
         .map_err(storage)
 }
-fn registered_identity(connection: &Connection, profile: &Profile) -> CoreResult<bool> {
+fn registered_profile(connection: &Connection, id: &str) -> CoreResult<Option<Profile>> {
     let body: Option<String> = connection
-        .query_row(
-            "SELECT body FROM profiles WHERE id=?1",
-            [&profile.id],
-            |row| row.get(0),
-        )
+        .query_row("SELECT body FROM profiles WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
         .optional()
         .map_err(storage)?;
-    let stored: Option<Profile> = body
-        .as_deref()
+    body.as_deref()
         .map(serde_json::from_str)
         .transpose()
-        .map_err(storage)?;
-    Ok(stored.is_some_and(|p| {
-        p.secret_policy == profile.secret_policy && p.credential_key() == profile.credential_key()
-    }))
+        .map_err(storage)
+}
+
+fn registered_credentials(
+    connection: &Connection,
+    profile: &Profile,
+) -> CoreResult<Option<Profile>> {
+    Ok(registered_profile(connection, &profile.id)?
+        .filter(|p| p.secret_policy == profile.secret_policy && p.same_credential_target(profile)))
 }
 
 fn write_preferences(tx: &Connection, prefs: &Preferences) -> CoreResult<()> {

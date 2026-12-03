@@ -13,6 +13,7 @@ fn profile() -> Profile {
         driver_jars: vec![DriverJar {
             path: "registered.jar".into(),
             sha256: "a".repeat(64),
+            credential_path: None,
         }],
         ..Default::default()
     }
