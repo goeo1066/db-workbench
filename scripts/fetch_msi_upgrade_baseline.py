@@ -5,9 +5,10 @@ import sys
 import tomllib
 import urllib.request
 
-VERSION = "0.1.0-alpha.5"
-PRODUCT_VERSION = (0, 1, 5)
-SHA256 = "00f41394d4b827aeb803fb757690b45d2bba0e865b074f834a0942f638bf96a3"
+VERSION = "0.1.0-alpha.6"
+PRODUCT_VERSION = (0, 1, 6)
+# Verified against the published release asset and SHA256SUMS on 2026-12-03.
+SHA256 = "38580d28ff3ed87bd4dec7283a95ee45778907fac7d0b11ac8b174246450a500"
 URL = f"https://github.com/goeo1066/db-workbench/releases/download/v{VERSION}/db-workbench-windows-x86_64.msi"
 
 
