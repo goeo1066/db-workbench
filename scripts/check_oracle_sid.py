@@ -94,6 +94,7 @@ exit
                 "invalid_sid_and_service_as_sid": "ORA-12505",
                 "profile_generated_urls": "pass",
                 "jdbc_select_instance_container_one": "pass",
+                "worksheet_terminator_literal_comment_bind_rejection_reuse": "pass",
                 "host": "Linux x86_64",
                 "run_id": os.environ.get("GITHUB_RUN_ID"),
             }
