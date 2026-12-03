@@ -1,0 +1,81 @@
+name: Native GUI acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/feature/ui']
+    paths:
+      - '.github/workflows/gui.yml'
+      - 'crates/db-gpui/**'
+      - 'crates/db-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+permissions:
+  contents: read
+concurrency:
+  group: gui-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-gui:
+    name: GUI ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      RUST_BACKTRACE: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: db-workbench
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: goeo1066/jdbc-for-rust
+          ref: eb147d5aa73fd41b47de2e5fc25a7c75c7a7f8c6
+          path: jdbc-for-rust
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install pinned Rust
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          rustc -vV
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            db-workbench/target
+            jdbc-for-rust/target/toolchains
+          key: gui-${{ matrix.target }}-1.100-${{ hashFiles('db-workbench/Cargo.lock') }}
+      - name: Prepare checksum-pinned Java, JDBC worker and SQLite
+        working-directory: db-workbench
+        run: python crates/db-gpui/tests/support/ci_native.py prepare
+      - name: Build native GUI integration executable
+        working-directory: db-workbench
+        run: python crates/db-gpui/tests/support/ci_native.py build
+      - name: Run actual native window workflow
+        working-directory: db-workbench
+        timeout-minutes: 10
+        run: python crates/db-gpui/tests/support/ci_native.py run
+      - name: Upload evidence (failure is not converted to success)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-evidence-${{ matrix.target }}
+          path: db-workbench/target/gui-evidence
+          if-no-files-found: warn

@@ -1,0 +1,90 @@
+name: Native DB Workbench packages
+on:
+  push:
+    branches: [main, develop, 'codex/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: workbench-native-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  # The library checkout supplies the worker and packaging scripts.
+  JDBC_SOURCE_REF: eb147d5aa73fd41b47de2e5fc25a7c75c7a7f8c6
+jobs:
+  sustained:
+    if: github.ref == 'refs/heads/codex/feature/hosted-stability'
+    uses: ./.github/workflows/stability.yml
+    with:
+      seconds: '14400'
+  native:
+    if: github.ref != 'refs/heads/codex/feature/hosted-stability'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    defaults:
+      run:
+        working-directory: db-workbench
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: db-workbench
+      - uses: actions/checkout@v4
+        with:
+          repository: goeo1066/jdbc-for-rust
+          ref: ${{ env.JDBC_SOURCE_REF }}
+          path: jdbc-for-rust
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component clippy,rustfmt
+          rustup override set 1.100.0 --path "$GITHUB_WORKSPACE"
+          rustc -vV
+      - name: Install macOS PostgreSQL binaries
+        if: runner.os == 'macOS'
+        run: brew install postgresql@17
+      - name: Check release inventory rules
+        run: python -m unittest discover -s scripts -p 'test_*.py'
+      - name: Check formatting and lints
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Compile the app and native worksheet fixture before starting PostgreSQL
+        run: |
+          cargo build --locked --release -p db-gpui
+          python crates/db-gpui/tests/support/ci_native.py build
+      - name: Run native integration and package extracted application
+        run: python ../jdbc-for-rust/scripts/ci_native.py --extra-command python scripts/verify_native.py --library-repo ../jdbc-for-rust
+      - name: Upload layered verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workbench-evidence-${{ matrix.target }}
+          path: |
+            db-workbench/target/platform-evidence
+            jdbc-for-rust/target/platform-evidence
+            db-workbench/target/gui-evidence/result.json
+            db-workbench/target/gui-evidence/native.log
+            db-workbench/target/gui-evidence/fixture-workspace/**/*.png
+            db-workbench/target/gui-evidence/fixture-workspace/**/*capture*.json
+          if-no-files-found: warn
+      - name: Upload developer application
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-workbench-${{ matrix.target }}
+          path: db-workbench/target/packages/**/*.zip
+          if-no-files-found: error
