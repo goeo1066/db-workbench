@@ -142,7 +142,10 @@ def verify(msi, app, evidence, version, previous=None, previous_version=None):
         raise RuntimeError("Uninstall left program files")
     if previous:
         msiexec("/i", previous, evidence / "previous-install.log")
-        verify_payload(installed, shortcut, expected)
+        previous_manifest = (installed / "app-manifest.json").read_bytes()
+        if json.loads(previous_manifest)["version"] != previous_version:
+            raise ValueError("Installed upgrade baseline is not the declared release")
+        verify_payload(installed, shortcut, previous_manifest)
         report["upgrade"] = wizard(msi, evidence / "upgrade")
         verify_payload(installed, shortcut, expected)
         installer = ctypes.windll.msi
