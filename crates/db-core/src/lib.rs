@@ -2,6 +2,8 @@
 pub use jdbc_for_rust as jdbc;
 mod auth;
 pub use auth::*;
+mod drivers;
+pub use drivers::*;
 mod endpoint;
 pub use endpoint::*;
 mod profile;

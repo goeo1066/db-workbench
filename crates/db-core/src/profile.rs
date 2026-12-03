@@ -88,6 +88,10 @@ pub struct Profile {
     pub name: String,
     pub jdbc_url: String,
     pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_id: Option<String>,
+    #[serde(default)]
+    pub driver_revision: u64,
     pub driver_class: String,
     pub driver_jars: Vec<DriverJar>,
     pub public_properties: BTreeMap<String, String>,
@@ -102,6 +106,8 @@ impl Default for Profile {
             name: "New connection".into(),
             jdbc_url: "jdbc:postgresql://localhost:5432/postgres".into(),
             username: "postgres".into(),
+            driver_id: None,
+            driver_revision: 0,
             driver_class: "org.postgresql.Driver".into(),
             driver_jars: vec![],
             public_properties: BTreeMap::from([("sslmode".into(), "verify-full".into())]),
@@ -141,7 +147,12 @@ fn public_property(name: &str) -> bool {
 }
 impl Profile {
     pub fn validate(&self) -> CoreResult<()> {
-        if uuid::Uuid::parse_str(&self.id).is_err() {
+        if uuid::Uuid::parse_str(&self.id).is_err()
+            || self
+                .driver_id
+                .as_ref()
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_err())
+        {
             return Err(validation("Invalid profile identity"));
         }
         if self.name.trim().is_empty() || self.name.len() > 200 {
@@ -184,6 +195,13 @@ impl Profile {
             return Err(validation("Unknown PostgreSQL TLS mode"));
         }
         Ok(())
+    }
+    pub fn dbms(&self) -> String {
+        self.jdbc_url
+            .strip_prefix("jdbc:")
+            .and_then(|url| url.split_once(':'))
+            .map(|(dbms, _)| dbms.to_ascii_lowercase())
+            .unwrap_or_default()
     }
     pub fn dialect(&self) -> jdbc::SqlDialect {
         jdbc::SqlDialect::from_jdbc_url(&self.jdbc_url)
