@@ -1,5 +1,7 @@
 # DB Workbench
 
+<img src="assets/app-icon-titlebar.png" alt="DB Workbench application icon" width="48" height="48">
+
 DB Workbench is a native desktop SQL client written in Rust. Each worksheet owns a JDBC session in a separate Java process. Open two tabs to work with independent transactions. The sidebar shows connections and database objects, and the result grid loads data a page at a time.
 
 [한국어 사용 안내](docs/QUICKSTART.ko.md) · [기능별 검수 결과](docs/04-acceptance-review.md)
@@ -24,7 +26,7 @@ In a basic Oracle Thin connection, choose **Service name** for a service such as
 ## Work with connections
 
 - **Transactions.** Auto-commit is the default. Switch a worksheet to manual mode to commit or roll back changes explicitly. Check the tab's transaction state before disconnecting. Following a broken connection, verify the outcome of a write on the server.
-- **Credentials.** Password storage defaults to the current connection. You can retain a password until exit or store it in macOS Keychain or Windows Credential Manager. Changing the connection target or driver also changes its credential identity.
+- **Credentials.** Password storage defaults to the current connection. You can retain a password until exit or store it in macOS Keychain or Windows Credential Manager. Moving the same driver JAR preserves the saved login. Changing the connection target or replacing the driver binary requires credentials for the new configuration.
 - **SQL files and recovery.** Save a worksheet with **⌘ S** or **Ctrl S**. The recovery option in Settings retains local plaintext SQL drafts after an interruption. It starts disabled. Turning it off removes saved drafts from the application's recovery list. A restored worksheet opens disconnected.
 - **Appearance and shortcuts.** Select System, Light or Dark in Settings. Find Action opens with **⌘ ⇧ A** or **Ctrl Shift A**. The same action registry supplies customizable shortcuts and menu bindings.
 
