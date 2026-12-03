@@ -12,12 +12,12 @@
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Open DB Workbench from the Start menu."/>
     <UIRef Id="WixUI_InstallDir"/>
     <UI>
-      <!-- MSI publishes the highest-order NewDialog event: skip the stock EULA
+      <!-- MSI publishes the highest-order NewDialog event: skip EULA and destination editing
            without replacing WiX progress, cancellation, error or Finish dialogs. -->
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog"
-               Value="InstallDirDlg" Order="10">NOT Installed</Publish>
-      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog"
-               Value="WelcomeDlg" Order="10">1</Publish>
+               Value="VerifyReadyDlg" Order="10">NOT Installed</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog"
+               Value="WelcomeDlg" Order="10">NOT Installed</Publish>
     </UI>
     <Icon Id="WorkbenchIcon.ico" SourceFile="$(var.IconPath)"/>
     <Property Id="ARPPRODUCTICON" Value="WorkbenchIcon.ico"/>

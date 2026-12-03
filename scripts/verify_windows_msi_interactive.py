@@ -164,9 +164,9 @@ if __name__ == "__main__":
     parser.add_argument("msi", type=Path)
     parser.add_argument("app", type=Path)
     parser.add_argument("evidence", type=Path)
-    parser.add_argument("--version", required=True)
+    parser.add_argument("--version")
     parser.add_argument("--previous-msi", type=Path)
     parser.add_argument("--previous-version")
     args = parser.parse_args()
-    verify(args.msi.resolve(), args.app.resolve(), args.evidence.resolve(), args.version,
+    verify(args.msi.resolve(), args.app.resolve(), args.evidence.resolve(), args.version or json.loads((args.app / "app-manifest.json").read_text())["version"],
            args.previous_msi.resolve() if args.previous_msi else None, args.previous_version)
