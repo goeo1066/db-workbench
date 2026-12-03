@@ -116,3 +116,8 @@ alpha.6-to-alpha.7 install/upgrade/uninstall and interactive Finish behavior mus
 still pass on the Windows runner for the final candidate.
 
 This developer preview uses an unsigned MSI. Public publisher identification requires an Authenticode signing identity. A managed Windows installation may apply its own application-control policy. [Microsoft Windows Installer signing guidance](https://learn.microsoft.com/windows/win32/msi/authoring-a-fully-verified-signed-installation)
+
+
+### Worksheet editor attribution
+
+The alpha.7 application builds a modified copy of gpui-base 0.12.0. The vendored tree records the upstream revision and identifies the two changed source files. The macOS arm64 and Windows x64 license inventories each include `LICENSE-APACHE` and `PATCHES.md` under the gpui-base entry. The SQLite, PostgreSQL and Oracle test drivers remain external to the distribution. [Patch record](../vendor/gpui-base/PATCHES.md) · [Apache License 2.0 redistribution terms](https://www.apache.org/licenses/LICENSE-2.0#redistribution)

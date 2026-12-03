@@ -1,5 +1,8 @@
 //! A text input field that allows the user to enter text.
 //!
+//! DB Workbench modified this module to support worksheet multi-caret editing
+//! and composition. See the crate-level PATCHES.md for the upstream revision.
+//!
 //! Based on the `Input` example from the `gpui` crate.
 //! https://github.com/zed-industries/zed/blob/main/crates/gpui/examples/input.rs
 use gpui::TextAlign;
