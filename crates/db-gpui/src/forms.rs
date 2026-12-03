@@ -151,9 +151,7 @@ impl ConnectionForm {
     }
     pub fn use_oracle_sid(&mut self, sid: bool) -> CoreResult<()> {
         if sid && self.oracle_tcps {
-            return Err(CoreError::Validation(
-                "Switch to TCP to use a SID.".into(),
-            ));
+            return Err(CoreError::Validation("Switch to TCP to use a SID.".into()));
         }
         self.oracle_sid = sid;
         Ok(())
