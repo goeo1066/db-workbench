@@ -33,20 +33,7 @@ fn connect(profile: &Profile) -> Result<Session> {
     let (driver, options) = profile
         .connection_options(&std::env::var("ORACLE_SID_TEST_PASSWORD").expect("synthetic password"))
         .unwrap();
-    Session::connect(
-        RuntimeConfig {
-            java_path: std::env::var("JDBC_TEST_JAVA")
-                .expect("reduced runtime")
-                .into(),
-            worker_jar: std::env::var("JDBC_TEST_WORKER")
-                .expect("built worker")
-                .into(),
-            request_timeout: Duration::from_secs(15),
-            ..Default::default()
-        },
-        driver,
-        options,
-    )
+    Session::connect(runtime(), driver, options)
 }
 #[test]
 #[ignore = "requires disposable Oracle Free fixture; no user endpoints"]
@@ -87,5 +74,105 @@ fn generated_sid_reaches_cdb_and_service_reaches_pdb() {
             "SID={} rejected: SQLState={:?}, vendor={:?}",
             sid, error.sql_state, error.vendor_code
         );
+    }
+}
+
+fn runtime() -> RuntimeConfig {
+    RuntimeConfig {
+        java_path: std::env::var("JDBC_TEST_JAVA")
+            .expect("reduced runtime")
+            .into(),
+        worker_jar: std::env::var("JDBC_TEST_WORKER")
+            .expect("built worker")
+            .into(),
+        request_timeout: Duration::from_secs(15),
+        ..Default::default()
+    }
+}
+fn wait(worker: &ConnectionWorker) -> WorkerEvent {
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(event) = worker.poll() {
+            return event;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "worksheet worker deadline"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+#[ignore = "requires disposable Oracle Free fixture; no user endpoints"]
+fn worksheet_forwards_terminator_without_changing_literals_comments_or_binds() {
+    for (name, sid) in [("FREE", true), ("FREEPDB1", false)] {
+        let worker = ConnectionWorker::connect(
+            runtime(),
+            profile(name, sid),
+            Credentials::new(
+                std::env::var("ORACLE_SID_TEST_PASSWORD").expect("synthetic password"),
+            ),
+        );
+        assert!(matches!(wait(&worker).kind, EventKind::Connected { .. }));
+        let original = "  SELECT '한글;💾', ? FROM dual; -- keep ; comment\r\n".to_owned();
+        let sql = original.clone();
+        worker
+            .submit(Command::Execute {
+                sql,
+                parameters: vec![Parameter {
+                    index: 1,
+                    value: Value::Text("bound;한글".into()),
+                    sql_type: 12,
+                    scale_or_length: 0,
+                    type_name: None,
+                }],
+                options: ExecuteOptions::default(),
+            })
+            .unwrap();
+        match wait(&worker).kind {
+            EventKind::Executed(QueryResult::Rows { page, .. }) => assert_eq!(
+                page.rows[0],
+                vec![
+                    Value::Text("한글;💾".into()),
+                    Value::Text("bound;한글".into())
+                ]
+            ),
+            EventKind::Failed(error) => panic!("worksheet SELECT failed: {error}"),
+            _ => panic!("expected worksheet rows"),
+        }
+        assert_eq!(
+            original,
+            "  SELECT '한글;💾', ? FROM dual; -- keep ; comment\r\n"
+        );
+        worker
+            .submit(Command::Execute {
+                sql: "SELECT 1 FROM dual; SELECT 2 FROM dual;".into(),
+                parameters: vec![],
+                options: ExecuteOptions::default(),
+            })
+            .unwrap();
+        assert!(
+            matches!(wait(&worker).kind, EventKind::Failed(CoreError::Jdbc(error))
+            if error.kind == ErrorKind::InvalidArgument)
+        );
+        worker
+            .submit(Command::Execute {
+                sql: "SELECT 1 FROM dual; /* recovery; */".into(),
+                parameters: vec![],
+                options: ExecuteOptions::default(),
+            })
+            .unwrap();
+        assert!(matches!(
+            wait(&worker).kind,
+            EventKind::Executed(QueryResult::Rows { .. })
+        ));
+        worker
+            .submit(Command::Close {
+                policy: ClosePolicy::RollbackPending,
+            })
+            .unwrap();
+        assert!(matches!(wait(&worker).kind, EventKind::Closed));
+        println!("Oracle worksheet terminator/literal/comment/bind/multiple-rejection/reuse: pass");
     }
 }

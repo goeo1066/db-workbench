@@ -238,6 +238,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         storage_retry_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
     }
+    if phase.starts_with("remembered-") {
+        remembered_case(&h, cx, &phase).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "postgres" {
         postgres_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
@@ -555,7 +559,7 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         )?;
         println!("PASS lazy table/column metadata through real worker");
         grid_workflow(&h, cx).await?;
-        let selected_sql = "SELECT 999 AS ignored; SELECT 42 AS selected_value";
+        let selected_sql = "SELECT 999 AS ignored; SELECT 42 AS selected_value; -- keep this";
         h.edit_sql(cx, selected_sql)?;
         h.update(cx, |view, _, cx| {
             view.active_tab().unwrap().editor.update(cx, |editor, cx| {
@@ -588,7 +592,13 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
             }),
             "Selected SQL did not execute independently of other statements",
         )?;
-        println!("PASS configured execute keyboard chord runs exactly the selected statement");
+        require(
+            h.update(cx, |view, _, cx| {
+                view.active_tab().unwrap().editor.read(cx).value().as_ref() == selected_sql
+            })?,
+            "Executing the selection changed the SQL document",
+        )?;
+        println!("PASS configured execute keyboard chord runs exactly the selected statement and preserves the document");
         eprintln!("STAGE entering manual transaction");
         h.update(cx, |view, window, cx| view.toggle_auto_commit(window, cx))?;
         h.wait(cx, "manual transaction", |view, _| {
@@ -911,6 +921,13 @@ fn finish_phase(h: &NativeHarness, phase: &str, cx: &mut AsyncApp) -> Result<(),
 pub fn native_test_main() {
     let phase = std::env::args().skip_while(|arg| arg != "--phase").nth(1);
     if let Some(phase) = phase {
+        if phase == "remembered-cleanup" {
+            cleanup_remembered().expect("synthetic credential cleanup");
+            return;
+        }
+        if phase == "remembered-stale" {
+            seed_stale_remembered().expect("synthetic stale credential");
+        }
         if phase == "postgres" {
             prepare_postgres().expect("isolated loopback PostgreSQL fixtures");
         }
