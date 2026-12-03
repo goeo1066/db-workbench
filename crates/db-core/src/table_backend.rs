@@ -49,8 +49,8 @@ impl JdbcBackend {
             MetadataRequest::Tables {
                 catalog: identity.catalog.clone(),
                 schema_pattern: (!identity.schema.is_empty())
-                    .then(|| crate::metadata_exact_pattern(&identity.schema)),
-                table_pattern: Some(crate::metadata_exact_pattern(&identity.table)),
+                    .then(|| crate::metadata_exact_pattern_for_dialect(&identity.schema, self.dialect)),
+                table_pattern: Some(crate::metadata_exact_pattern_for_dialect(&identity.table, self.dialect)),
                 types: vec!["TABLE".into(), "VIEW".into()],
             },
             &options,
@@ -59,8 +59,8 @@ impl JdbcBackend {
             MetadataRequest::Columns {
                 catalog: identity.catalog.clone(),
                 schema_pattern: (!identity.schema.is_empty())
-                    .then(|| crate::metadata_exact_pattern(&identity.schema)),
-                table_pattern: Some(crate::metadata_exact_pattern(&identity.table)),
+                    .then(|| crate::metadata_exact_pattern_for_dialect(&identity.schema, self.dialect)),
+                table_pattern: Some(crate::metadata_exact_pattern_for_dialect(&identity.table, self.dialect)),
                 column_pattern: None,
             },
             &options,

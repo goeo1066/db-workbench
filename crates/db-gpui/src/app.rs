@@ -1398,6 +1398,10 @@ impl Workbench {
                 return;
             }
         }
+        let dialect = self
+            .active_tab()
+            .and_then(|tab| tab.profile.as_ref())
+            .map_or(jdbc::SqlDialect::Generic, core::Profile::dialect);
         let request = match &target {
             MetadataTarget::Catalogs => jdbc::MetadataRequest::Catalogs,
             MetadataTarget::Schemas => jdbc::MetadataRequest::Schemas {
@@ -1410,7 +1414,8 @@ impl Workbench {
                 catalog: self
                     .active_tab()
                     .and_then(|tab| tab.selected_catalog.clone()),
-                schema_pattern: (!schema.is_empty()).then(|| core::metadata_exact_pattern(schema)),
+                schema_pattern: (!schema.is_empty())
+                    .then(|| core::metadata_exact_pattern_for_dialect(schema, dialect)),
                 table_pattern: None,
                 types: vec!["TABLE".into(), "VIEW".into()],
             },
@@ -1418,8 +1423,9 @@ impl Workbench {
                 catalog: self
                     .active_tab()
                     .and_then(|tab| tab.selected_catalog.clone()),
-                schema_pattern: (!schema.is_empty()).then(|| core::metadata_exact_pattern(schema)),
-                table_pattern: Some(core::metadata_exact_pattern(table)),
+                schema_pattern: (!schema.is_empty())
+                    .then(|| core::metadata_exact_pattern_for_dialect(schema, dialect)),
+                table_pattern: Some(core::metadata_exact_pattern_for_dialect(table, dialect)),
                 column_pattern: None,
             },
             MetadataTarget::PrimaryKeys(schema, table) => jdbc::MetadataRequest::PrimaryKeys {

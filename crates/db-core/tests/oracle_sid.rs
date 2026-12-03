@@ -427,3 +427,57 @@ fn oracle_table_cell_actor_uses_exact_predicates_and_manual_commit() {
         "Oracle table CELL composite NUMBER keys, Unicode exact predicate, decimal 10.23, Apply/Commit observer and conflict: pass"
     );
 }
+
+#[test]
+#[ignore = "requires disposable Oracle Free fixture; no user endpoints"]
+fn oracle_metadata_patterns_use_forward_slash_for_exact_identifiers() {
+    let mut session = connect(&profile("FREEPDB1", false)).unwrap();
+    for legacy in [true, false] {
+        let pattern = |name: &str| {
+            if legacy {
+                metadata_exact_pattern(name)
+            } else {
+                metadata_exact_pattern_for_dialect(name, SqlDialect::Oracle)
+            }
+        };
+        for columns in [false, true] {
+            let request = if columns {
+                MetadataRequest::Columns {
+                    catalog: None,
+                    schema_pattern: Some(pattern("C##JDBC_SID")),
+                    table_pattern: Some(pattern("WORKSHEET_CELL")),
+                    column_pattern: None,
+                }
+            } else {
+                MetadataRequest::Tables {
+                    catalog: None,
+                    schema_pattern: Some(pattern("C##JDBC_SID")),
+                    table_pattern: Some(pattern("WORKSHEET_CELL")),
+                    types: vec!["TABLE".into()],
+                }
+            };
+            let QueryResult::Rows {
+                result_id, page, ..
+            } = session
+                .metadata(request, ExecuteOptions::default())
+                .unwrap()
+            else {
+                panic!("expected metadata rows")
+            };
+            assert!(!page.has_more);
+            assert_eq!(
+                page.rows.len(),
+                if legacy {
+                    0
+                } else if columns {
+                    4
+                } else {
+                    1
+                },
+                "legacy={legacy}, columns={columns}"
+            );
+            session.close_result(result_id).unwrap();
+        }
+    }
+    session.close(ClosePolicy::RollbackPending).unwrap();
+}
