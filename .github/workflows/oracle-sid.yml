@@ -2,7 +2,13 @@ name: Oracle SID profile integration
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/feature/oracle-sid-live']
+    branches: [main, 'codex/feature/oracle-sid-live']
+    paths:
+      - 'crates/db-core/src/endpoint.rs'
+      - 'crates/db-core/src/profile.rs'
+      - 'crates/db-core/tests/oracle_sid.rs'
+      - 'scripts/check_oracle_sid.py'
+      - '.github/workflows/oracle-sid.yml'
 permissions:
   contents: read
 jobs:
