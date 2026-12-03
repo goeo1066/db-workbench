@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -84,6 +84,14 @@ enum MetadataTarget {
     PrimaryKeys(String, String),
 }
 
+pub(super) fn latest_registered_profile(profile: &Profile, registered: &[Profile]) -> Profile {
+    registered
+        .iter()
+        .find(|saved| saved.id == profile.id)
+        .unwrap_or(profile)
+        .clone()
+}
+
 struct PendingConnectionAuth {
     profile: Profile,
     password: Option<Credentials>,
@@ -112,7 +120,22 @@ enum PreparedConnection {
     Prompt(&'static str, bool),
 }
 
+/// The titlebar shares one decoded 64px bitmap across frames and windows.
+fn application_icon(cx: &App) -> Arc<RenderImage> {
+    static ICON: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../../../assets/app-icon-titlebar.png").to_vec(),
+        )
+        .to_image_data(cx.svg_renderer())
+        .expect("bundled titlebar icon is a valid PNG")
+    })
+    .clone()
+}
+
 pub struct Workbench {
+    app_icon: Arc<RenderImage>,
     focus: FocusHandle,
     profiles: Vec<Profile>,
     selected_profile: Option<String>,
@@ -160,6 +183,7 @@ impl Workbench {
             cx.subscribe(&command_search, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
         let mut this = Self {
+            app_icon: application_icon(cx),
             focus,
             profiles: vec![],
             selected_profile: None,
@@ -501,7 +525,7 @@ impl Workbench {
         cx.spawn_in(window, async move |this, cx| {
             let saved = cx.background_spawn(async move {
                 let mut store = Store::open_default()?;
-                store.save_profile(&profile)?;
+                let profile = store.save_registered_profile(&profile)?;
                 let mut cache = cache.lock().map_err(|_| core::CoreError::SecretStore)?;
                 cache.retain_profile(&profile);
                 let credential_result = match password {
@@ -520,8 +544,11 @@ impl Workbench {
                         this.profiles.push(profile.clone());
                         this.profiles.sort_by_key(|a| a.name.to_lowercase());
                         this.selected_profile = Some(profile.id.clone());
-                        if let Some(tab) = this.active_tab_mut() && tab.worker.is_none() && !tab.busy {
-                            tab.profile = Some(profile);
+                        for (index, tab) in this.tabs.iter_mut().enumerate() {
+                            let same_profile = tab.profile.as_ref().is_some_and(|old| old.id == profile.id);
+                            if tab.worker.is_none() && !tab.busy && (same_profile || index == this.active) {
+                                tab.profile = Some(profile.clone());
+                            }
                         }
                         let unchanged = this.form.as_ref().is_some_and(|form| form.snapshot(cx) == stamp);
                         if credential_result.is_ok() && unchanged {
@@ -661,6 +688,7 @@ impl Workbench {
             self.open_connection_form(false, window, cx);
             return;
         };
+        let profile = latest_registered_profile(&profile, &self.profiles);
         self.prepare_connection(tab.id, profile, Credentials::new(String::new()), false, cx);
     }
 
@@ -2948,6 +2976,14 @@ impl Workbench {
         let timeout = form.connect_timeout.clone();
         let query_timeout = form.query_timeout.clone();
         let policy = form.secret_policy;
+        let password_label = if policy != SecretPolicy::Never
+            && policy == form.base.secret_policy
+            && self.profiles.iter().any(|p| p.id == form.base.id)
+        {
+            "Password (leave blank to reuse)"
+        } else {
+            "Password"
+        };
         let dialect = jdbc::SqlDialect::from_jdbc_url(form.url.read(cx).value().as_ref());
         let postgres = dialect == jdbc::SqlDialect::PostgreSql;
         let oracle = dialect == jdbc::SqlDialect::Oracle;
@@ -2975,7 +3011,7 @@ impl Workbench {
                 })
                 .when(advanced || sqlite || (!postgres && !oracle), |el| el.child(Self::field("JDBC URL · credentials must use their own fields", url, cx)))
                 .when(sqlite, |el| el.child(Button::new("choose-sqlite").label("Choose SQLite file…").on_click(cx.listener(|this, _, window, cx| this.browse_sqlite(window, cx)))))
-                .child(div().flex().gap_4().child(Self::field("User", user, cx)).child(Self::field("Password", password, cx)))
+                .child(div().flex().gap_4().child(Self::field("User", user, cx)).child(Self::field(password_label, password, cx)))
                 .child(div().v_flex().gap_2().child(div().text_xs().font_medium().text_color(cx.theme().muted_foreground).child("Remember password"))
                     .child(div().flex().gap_2().children([(SecretPolicy::Never, "Never"), (SecretPolicy::UntilExit, "Until app exit"), (SecretPolicy::OsStore, "OS secure store")].into_iter().enumerate().map(|(index, (value, label))| Button::new(("secret-policy", index)).small().label(label).selected(policy == value).on_click(cx.listener(move |this, _, _, cx| { if let Some(form) = &mut this.form { form.secret_policy = value; } cx.notify(); }))))))
                 .child(div().border_t_1().border_color(cx.theme().border).pt_5().v_flex().gap_2()
@@ -3300,19 +3336,7 @@ impl Render for Workbench {
                         .gap_3()
                         .size_full()
                         .px_3()
-                        .child(
-                            div()
-                                .size_6()
-                                .rounded_md()
-                                .bg(cx.theme().primary)
-                                .text_color(cx.theme().primary_foreground)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_sm()
-                                .font_bold()
-                                .child("D"),
-                        )
+                        .child(img(self.app_icon.clone()).size_6())
                         .child(div().text_sm().font_semibold().child("DB Workbench"))
                         .child(div().flex_1())
                         .child(

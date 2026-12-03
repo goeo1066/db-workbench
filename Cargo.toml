@@ -4,7 +4,7 @@ default-members = ["crates/db-core"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 edition = "2024"
 license = "MIT"
 rust-version = "1.100"
@@ -18,4 +18,4 @@ thiserror = "2"
 
 [workspace.metadata.windows-installer]
 # Three numeric fields for Windows Installer's major-upgrade comparison.
-product-version = "0.1.4"
+product-version = "0.1.5"

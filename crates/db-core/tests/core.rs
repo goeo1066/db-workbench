@@ -13,6 +13,7 @@ fn profile() -> Profile {
         driver_jars: vec![DriverJar {
             path: "registered.jar".into(),
             sha256: "a".repeat(64),
+            credential_path: None,
         }],
         ..Default::default()
     }
@@ -158,6 +159,140 @@ impl SecretStore for MemorySecrets {
     }
 }
 struct FailingSecrets;
+
+#[test]
+fn relocating_a_legacy_driver_keeps_the_original_os_entry_across_saves_and_restarts() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("profiles.db");
+    let mut store = Store::open(&file).unwrap();
+    let mut legacy = profile();
+    legacy.driver_jars[0].path = "alpha4-original.jar".into();
+    legacy.secret_policy = SecretPolicy::OsStore;
+    // This digest uses the alpha.4 wire format, including the old path.
+    let key = format!(
+        "{}:6597c262e35b95a31bbd119a5e4329b20d2ad1cd629bd6506952f3ba340f8e8e",
+        legacy.id
+    );
+    let body = serde_json::to_string(&legacy).unwrap();
+    assert!(!body.contains("credential_path"));
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute(
+            "INSERT INTO profiles(id,body) VALUES(?1,?2)",
+            rusqlite::params![legacy.id, body],
+        )
+        .unwrap();
+    let secrets = MemorySecrets::default();
+    secrets.set(&key, &Credentials::new("fixture")).unwrap();
+    let cache = CredentialCache::default();
+    let mut edited = legacy.clone();
+    for path in [
+        "moved-a.jar",
+        "이동 b.jar",
+        "alpha4-original.jar",
+        "moved-c.jar",
+    ] {
+        edited.driver_jars = legacy.driver_jars.clone();
+        edited.driver_jars[0].path = path.into();
+        // Blank-password Test runs against the draft before Save.
+        assert_eq!(
+            store
+                .saved_password(&edited, &cache, &secrets)
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "fixture"
+        );
+        let saved = store.save_registered_profile(&edited).unwrap();
+        assert_eq!(saved.credential_key(), key);
+        assert_eq!(saved.driver_jars[0].path, std::path::Path::new(path));
+        assert!(store.pending_secret_deletions().unwrap().is_empty());
+        drop(store);
+        store = Store::open(&file).unwrap();
+        let loaded = store.profiles().unwrap().remove(0);
+        assert_eq!(loaded.credential_key(), key);
+        assert_eq!(
+            store
+                .saved_password(&loaded, &cache, &secrets)
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "fixture"
+        );
+    }
+    // Replacing the binary at the same location is a different executable.
+    edited.driver_jars[0].sha256 = "b".repeat(64);
+    assert!(
+        store
+            .saved_password(&edited, &cache, &secrets)
+            .unwrap()
+            .is_none()
+    );
+    store.save_profile(&edited).unwrap();
+    assert_eq!(store.pending_secret_deletions().unwrap(), vec![key.clone()]);
+    store.cleanup_secrets(&secrets).unwrap();
+    assert!(secrets.get(&key).unwrap().is_none());
+}
+
+#[test]
+fn session_password_follows_identical_jars_but_not_a_reordered_classpath_or_changed_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Store::open(temp.path().join("profiles.db")).unwrap();
+    let mut edited = profile();
+    let mut dependency = edited.driver_jars[0].clone();
+    dependency.sha256 = "b".repeat(64);
+    dependency.path = "dependency.jar".into();
+    edited.driver_jars.push(dependency);
+    edited.secret_policy = SecretPolicy::UntilExit;
+    let mut cache = CredentialCache::default();
+    store.save_profile(&edited).unwrap();
+    store
+        .remember_password(
+            &edited,
+            Credentials::new("session"),
+            &mut cache,
+            &FailingSecrets,
+        )
+        .unwrap();
+    edited.driver_jars[0].path = "new-driver.jar".into();
+    edited.driver_jars[1].path = "new-dependency.jar".into();
+    let saved = store.save_registered_profile(&edited).unwrap();
+    cache.retain_profile(&saved);
+    assert_eq!(
+        store
+            .saved_password(&edited, &cache, &FailingSecrets)
+            .unwrap()
+            .unwrap()
+            .expose(),
+        "session"
+    );
+    let mut reordered = edited.clone();
+    reordered.driver_jars.swap(0, 1);
+    assert!(
+        store
+            .saved_password(&reordered, &cache, &FailingSecrets)
+            .unwrap()
+            .is_none()
+    );
+    edited.username = "another-user".into();
+    assert!(
+        store
+            .saved_password(&edited, &cache, &FailingSecrets)
+            .unwrap()
+            .is_none()
+    );
+    store.save_profile(&edited).unwrap();
+    assert!(
+        store
+            .remember_password(
+                &saved,
+                Credentials::new("stale"),
+                &mut cache,
+                &FailingSecrets
+            )
+            .is_err()
+    );
+}
 impl SecretStore for FailingSecrets {
     fn get(&self, _: &str) -> CoreResult<Option<Credentials>> {
         Err(CoreError::SecretStore)

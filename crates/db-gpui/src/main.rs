@@ -86,3 +86,28 @@ fn main() {
             }
         });
 }
+
+#[cfg(test)]
+mod reconnect_profile_tests {
+    use super::app::latest_registered_profile;
+    use db_core::Profile;
+
+    #[test]
+    fn reconnect_uses_saved_driver_paths_without_reassigning_another_profile() {
+        let original = Profile::default();
+        let mut saved = original.clone();
+        saved.driver_jars = vec![db_core::DriverJar {
+            path: "/fixture/new-driver.jar".into(),
+            sha256: "fixture".into(),
+            credential_path: None,
+        }];
+        let unrelated = Profile::default();
+        let current = latest_registered_profile(&original, &[unrelated.clone(), saved.clone()]);
+        assert_eq!(current.id, original.id);
+        assert_eq!(current.driver_jars, saved.driver_jars);
+        assert_eq!(
+            latest_registered_profile(&original, &[unrelated]).driver_jars,
+            original.driver_jars
+        );
+    }
+}

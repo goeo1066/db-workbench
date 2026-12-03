@@ -31,6 +31,8 @@ macOS에서는 앱을 Applications 폴더로 옮긴다. Windows x64에서는 릴
 
 사용자명과 비밀번호는 전용 필드에 입력한다. 추가 창에서 연결 테스트를 해도 입력한 비밀번호는 마스킹된 채 남는다. **Remember password → OS secure store**로 저장하면 다음 접속에서 키체인이나 Windows 자격 증명 관리자의 값을 사용한다. 이전 버전에서 값이 저장되지 않았다면 연결을 편집해 한 번 입력하고 저장한다. PostgreSQL 기본 TLS 모드는 `verify-full`이다. 사설 인증기관을 쓰면 프로필에서 CA 파일 경로를 지정한다. 호스트명은 인증서에 등록된 이름과 일치해야 한다.
 
+같은 JAR 파일을 다른 폴더로 옮겼다면 **Connections → Edit**에서 JAR 경로만 바꾼다. 비밀번호 칸을 비워 둔 채 테스트하고 저장해도 기존 비밀번호를 사용한다. 드라이버 파일의 내용이나 로딩 순서, DB 접속 대상 또는 사용자가 바뀌면 새 자격 증명을 입력한다.
+
 인스턴스 SID를 받았다면 **Oracle → Basic connection → SID**를 선택하고 호스트·포트·SID를 입력한 뒤 **Test connection**을 누른다. 고급 URL에 위 SID 예시를 직접 입력해도 된다. 특정 PDB에 접속할 때는 해당 PDB의 서비스 이름을 선택한다.
 
 Oracle TCPS에서는 인증서와 일치하는 호스트 이름과 서비스 이름을 쓴다. 사설 CA라면 **Oracle TCPS · local CA PEM file**에 접근 가능한 절대 경로를 지정한다. 워크시트에 `SELECT 1 FROM dual`을 입력해 확인할 수 있다.

@@ -18,6 +18,8 @@ def build():
         for size in sizes:
             subprocess.run(["sips", "-z", str(size), str(size), str(ASSETS / "app-icon.png"),
                             "--out", str(root / f"{size}.png")], check=True, stdout=subprocess.DEVNULL)
+        # A tiny embedded titlebar asset, decoded once by the native application.
+        shutil.copyfile(root / "64.png", ASSETS / "app-icon-titlebar.png")
         for size in (16, 32, 128, 256, 512):
             for scale in (1, 2):
                 suffix = "" if scale == 1 else "@2x"
