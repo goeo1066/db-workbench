@@ -1,5 +1,7 @@
 //! UI-independent application services. JDBC calls execute on dedicated session threads.
 pub use jdbc_for_rust as jdbc;
+mod auth;
+pub use auth::*;
 mod endpoint;
 pub use endpoint::*;
 mod profile;
