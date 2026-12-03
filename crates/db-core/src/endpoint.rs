@@ -27,20 +27,18 @@ impl NetworkEndpoint {
                     ("tcps", tail, 2484)
                 } else if !address.starts_with("//") && !address.starts_with("tcp://") {
                     let (authority, sid) = address.rsplit_once(':')?;
-                    let url = url::Url::parse(&format!("tcp://{authority}/{sid}")).ok()?;
-                    if authority.chars().any(char::is_whitespace)
-                        || !url.username().is_empty()
-                        || url.password().is_some()
-                        || url.query().is_some()
-                        || url.fragment().is_some()
-                        || url.path() != format!("/{sid}")
+                    // SID shorthand has no URI path, userinfo or query component.
+                    let (host, port) = authority.rsplit_once(':')?;
+                    if host.trim() != host
+                        || (host.contains(':') && !host.starts_with('['))
+                        || !port.bytes().all(|byte| byte.is_ascii_digit())
                     {
                         return None;
                     }
                     let endpoint = Self {
                         dialect,
-                        host: url.host_str()?.to_owned(),
-                        port: url.port()?,
+                        host: host.to_owned(),
+                        port: port.parse().ok()?,
                         database: sid.to_owned(),
                         oracle_tcps: false,
                         oracle_sid: true,
@@ -120,7 +118,7 @@ impl NetworkEndpoint {
             SqlDialect::Oracle => {
                 if self.oracle_sid && self.oracle_tcps {
                     return Err(CoreError::Validation(
-                        "Oracle SID mode supports TCP only; use a TCPS service name for verified TLS".into(),
+                        "SID shorthand supports TCP only. Select Service name for TCPS.".into(),
                     ));
                 }
                 if !self
