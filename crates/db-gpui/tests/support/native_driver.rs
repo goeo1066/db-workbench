@@ -925,6 +925,10 @@ fn finish_phase(h: &NativeHarness, phase: &str, cx: &mut AsyncApp) -> Result<(),
 pub fn native_test_main() {
     let phase = std::env::args().skip_while(|arg| arg != "--phase").nth(1);
     if let Some(phase) = phase {
+        if phase == "catalog-legacy-identity" {
+            catalog_legacy_identity().expect("isolated legacy credential identity migration");
+            return;
+        }
         if phase == "catalog-cleanup" {
             cleanup_catalog().expect("synthetic driver-catalog credential cleanup");
             return;
