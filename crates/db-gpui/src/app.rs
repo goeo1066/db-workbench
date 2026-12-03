@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -112,7 +112,22 @@ enum PreparedConnection {
     Prompt(&'static str, bool),
 }
 
+/// The titlebar shares one decoded 64px bitmap across frames and windows.
+fn application_icon(cx: &App) -> Arc<RenderImage> {
+    static ICON: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../../../assets/app-icon-titlebar.png").to_vec(),
+        )
+        .to_image_data(cx.svg_renderer())
+        .expect("bundled titlebar icon is a valid PNG")
+    })
+    .clone()
+}
+
 pub struct Workbench {
+    app_icon: Arc<RenderImage>,
     focus: FocusHandle,
     profiles: Vec<Profile>,
     selected_profile: Option<String>,
@@ -160,6 +175,7 @@ impl Workbench {
             cx.subscribe(&command_search, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
         let mut this = Self {
+            app_icon: application_icon(cx),
             focus,
             profiles: vec![],
             selected_profile: None,
@@ -3300,19 +3316,7 @@ impl Render for Workbench {
                         .gap_3()
                         .size_full()
                         .px_3()
-                        .child(
-                            div()
-                                .size_6()
-                                .rounded_md()
-                                .bg(cx.theme().primary)
-                                .text_color(cx.theme().primary_foreground)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_sm()
-                                .font_bold()
-                                .child("D"),
-                        )
+                        .child(img(self.app_icon.clone()).size_6())
                         .child(div().text_sm().font_semibold().child("DB Workbench"))
                         .child(div().flex_1())
                         .child(
