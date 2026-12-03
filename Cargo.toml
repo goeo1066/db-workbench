@@ -15,3 +15,7 @@ jdbc-for-rust = { git = "https://github.com/goeo1066/jdbc-for-rust", rev = "eb14
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+
+[workspace.metadata.windows-installer]
+# Three numeric fields for Windows Installer's major-upgrade comparison.
+product-version = "0.1.3"
