@@ -83,9 +83,18 @@ jobs:
       - name: Install, upgrade and uninstall on Windows
         if: runner.os == 'Windows'
         run: python scripts/verify_windows_msi.py target/packages/windows-x86_64/db-workbench-windows-x86_64.msi target/packages/windows-x86_64/DBWorkbench target/installer-evidence
+      - name: Fetch the verified public alpha.4 upgrade baseline for newer MSI versions
+        if: runner.os == 'Windows'
+        run: python scripts/fetch_msi_upgrade_baseline.py target/upgrade-baseline/alpha4.msi
       - name: Verify full interactive Windows setup and persistent Finish
         if: runner.os == 'Windows'
-        run: python scripts/verify_windows_msi_interactive.py target/packages/windows-x86_64/db-workbench-windows-x86_64.msi target/packages/windows-x86_64/DBWorkbench target/installer-evidence/interactive
+        shell: pwsh
+        run: |
+          $previous = @()
+          if (Test-Path target/upgrade-baseline/alpha4.msi) {
+            $previous = @('--previous-msi', 'target/upgrade-baseline/alpha4.msi', '--previous-version', '0.1.0-alpha.4')
+          }
+          python scripts/verify_windows_msi_interactive.py target/packages/windows-x86_64/db-workbench-windows-x86_64.msi target/packages/windows-x86_64/DBWorkbench target/installer-evidence/interactive @previous
       - name: Upload Windows Installer and validation record
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
