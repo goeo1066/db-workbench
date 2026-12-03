@@ -1,4 +1,5 @@
 """Verify a real alpha.5 profile migration against the loopback database fixture."""
+from contextlib import closing
 import os
 from pathlib import Path
 import shutil
@@ -33,13 +34,13 @@ def run_upgrade(old_binary, new_binary, env):
         try:
             phase(old_binary, "remembered-form", env)
             phase(old_binary, "remembered-relocate", env)
-            with sqlite3.connect(state / "state.sqlite3") as source, sqlite3.connect(backup) as dest:
+            with closing(sqlite3.connect(state / "state.sqlite3")) as source, closing(sqlite3.connect(backup)) as dest:
                 if source.execute("PRAGMA user_version").fetchone() != (2,):
                     raise ValueError("Expected the published schema v2")
                 source.backup(dest)
             env["JDBC_TEST_DRIVER_JAR"] = str(state / "이동한 JDBC drivers" / "복사본 PostgreSQL driver.jar")
             phase(new_binary, "catalog-legacy-identity", env)
-            with sqlite3.connect(state / "state.sqlite3") as source:
+            with closing(sqlite3.connect(state / "state.sqlite3")) as source:
                 if source.execute("PRAGMA user_version").fetchone() != (3,):
                     raise ValueError("Catalog migration did not finish")
             # Two ad-hoc macOS executables have different Keychain access identities.
