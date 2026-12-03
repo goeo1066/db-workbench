@@ -10,6 +10,7 @@ pub struct NetworkEndpoint {
     pub port: u16,
     pub database: String,
     pub oracle_tcps: bool,
+    pub oracle_sid: bool,
 }
 impl NetworkEndpoint {
     pub fn from_profile(profile: &Profile) -> Option<Self> {
@@ -24,6 +25,28 @@ impl NetworkEndpoint {
                 let address = profile.jdbc_url.strip_prefix("jdbc:oracle:thin:@")?;
                 if let Some(tail) = address.strip_prefix("tcps://") {
                     ("tcps", tail, 2484)
+                } else if !address.starts_with("//") && !address.starts_with("tcp://") {
+                    let (authority, sid) = address.rsplit_once(':')?;
+                    let url = url::Url::parse(&format!("tcp://{authority}/{sid}")).ok()?;
+                    if authority.chars().any(char::is_whitespace)
+                        || !url.username().is_empty()
+                        || url.password().is_some()
+                        || url.query().is_some()
+                        || url.fragment().is_some()
+                        || url.path() != format!("/{sid}")
+                    {
+                        return None;
+                    }
+                    let endpoint = Self {
+                        dialect,
+                        host: url.host_str()?.to_owned(),
+                        port: url.port()?,
+                        database: sid.to_owned(),
+                        oracle_tcps: false,
+                        oracle_sid: true,
+                    };
+                    endpoint.to_jdbc_url().ok()?;
+                    return Some(endpoint);
                 } else {
                     (
                         "tcp",
@@ -53,6 +76,7 @@ impl NetworkEndpoint {
             port: url.port().unwrap_or(port),
             database: decoded,
             oracle_tcps: scheme == "tcps",
+            oracle_sid: false,
         };
         endpoint.to_jdbc_url().ok()?;
         Some(endpoint)
@@ -94,14 +118,22 @@ impl NetworkEndpoint {
                 utf8_percent_encode(&self.database, NON_ALPHANUMERIC)
             )),
             SqlDialect::Oracle => {
+                if self.oracle_sid && self.oracle_tcps {
+                    return Err(CoreError::Validation(
+                        "Oracle SID mode supports TCP only; use a TCPS service name for verified TLS".into(),
+                    ));
+                }
                 if !self
                     .database
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-$".contains(&b))
                 {
                     return Err(CoreError::Validation(
-                        "Enter a simple Oracle service name or use the advanced URL editor".into(),
+                        "Enter a simple Oracle service name or SID".into(),
                     ));
+                }
+                if self.oracle_sid {
+                    return Ok(format!("jdbc:oracle:thin:@{host}:{port}:{}", self.database));
                 }
                 let transport = if self.oracle_tcps { "tcps://" } else { "//" };
                 Ok(format!(
@@ -144,12 +176,19 @@ mod tests {
     }
     #[test]
     fn oracle_basic_fields_preserve_tcps_and_fully_qualified_service() {
-        let p = Profile {
-            jdbc_url: "jdbc:oracle:thin:@tcps://host:2484/FREEPDB1.example".into(),
-            ..Default::default()
-        };
-        let endpoint = NetworkEndpoint::from_profile(&p).unwrap();
-        assert!(endpoint.oracle_tcps);
-        assert_eq!(endpoint.to_jdbc_url().unwrap(), p.jdbc_url);
+        for jdbc_url in [
+            "jdbc:oracle:thin:@tcps://host:2484/FREEPDB1.example",
+            "jdbc:oracle:thin:@//host:1521/FREEPDB1.example",
+            "jdbc:oracle:thin:@tcps://[2001:db8::1]:2484/FREEPDB1.example",
+        ] {
+            let p = Profile {
+                jdbc_url: jdbc_url.into(),
+                ..Default::default()
+            };
+            let endpoint = NetworkEndpoint::from_profile(&p).unwrap();
+            assert_eq!(endpoint.oracle_tcps, jdbc_url.contains("tcps://"));
+            assert!(!endpoint.oracle_sid);
+            assert_eq!(endpoint.to_jdbc_url().unwrap(), p.jdbc_url);
+        }
     }
 }
