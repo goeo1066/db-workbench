@@ -84,6 +84,14 @@ enum MetadataTarget {
     PrimaryKeys(String, String),
 }
 
+fn latest_registered_profile(profile: &Profile, registered: &[Profile]) -> Profile {
+    registered
+        .iter()
+        .find(|saved| saved.id == profile.id)
+        .unwrap_or(profile)
+        .clone()
+}
+
 struct PendingConnectionAuth {
     profile: Profile,
     password: Option<Credentials>,
@@ -501,7 +509,7 @@ impl Workbench {
         cx.spawn_in(window, async move |this, cx| {
             let saved = cx.background_spawn(async move {
                 let mut store = Store::open_default()?;
-                store.save_profile(&profile)?;
+                let profile = store.save_registered_profile(&profile)?;
                 let mut cache = cache.lock().map_err(|_| core::CoreError::SecretStore)?;
                 cache.retain_profile(&profile);
                 let credential_result = match password {
@@ -520,8 +528,11 @@ impl Workbench {
                         this.profiles.push(profile.clone());
                         this.profiles.sort_by_key(|a| a.name.to_lowercase());
                         this.selected_profile = Some(profile.id.clone());
-                        if let Some(tab) = this.active_tab_mut() && tab.worker.is_none() && !tab.busy {
-                            tab.profile = Some(profile);
+                        for (index, tab) in this.tabs.iter_mut().enumerate() {
+                            let same_profile = tab.profile.as_ref().is_some_and(|old| old.id == profile.id);
+                            if tab.worker.is_none() && !tab.busy && (same_profile || index == this.active) {
+                                tab.profile = Some(profile.clone());
+                            }
                         }
                         let unchanged = this.form.as_ref().is_some_and(|form| form.snapshot(cx) == stamp);
                         if credential_result.is_ok() && unchanged {
@@ -661,6 +672,7 @@ impl Workbench {
             self.open_connection_form(false, window, cx);
             return;
         };
+        let profile = latest_registered_profile(&profile, &self.profiles);
         self.prepare_connection(tab.id, profile, Credentials::new(String::new()), false, cx);
     }
 
@@ -3502,5 +3514,28 @@ impl Drop for Workbench {
                 .name("recovery-release".into())
                 .spawn(move || drop(session));
         }
+    }
+}
+
+#[cfg(test)]
+mod reconnect_profile_tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_uses_saved_driver_paths_without_reassigning_another_profile() {
+        let original = Profile::default();
+        let mut saved = original.clone();
+        saved.driver_jars = vec![core::DriverJar {
+            path: "/fixture/new-driver.jar".into(),
+            sha256: "fixture".into(),
+        }];
+        let unrelated = Profile::default();
+        let current = latest_registered_profile(&original, &[unrelated.clone(), saved.clone()]);
+        assert_eq!(current.id, original.id);
+        assert_eq!(current.driver_jars, saved.driver_jars);
+        assert_eq!(
+            latest_registered_profile(&original, &[unrelated]).driver_jars,
+            original.driver_jars
+        );
     }
 }
