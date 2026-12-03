@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from check_driver_catalog import run_catalog
+from check_catalog_upgrade import run_upgrade
 
 ROOT = Path(__file__).resolve().parents[1]
 SUCCESS = "PASS native PostgreSQL verify-full"
@@ -52,6 +53,11 @@ def run(runtime: Path, executable: Path | None, report: Path | None):
                     "native_secret_survives_fresh_process", "--", "--ignored", "--exact"],
                    cwd=ROOT, env=env, check=True, timeout=120)
     evidence["driver_catalog"] = run_catalog(env, executable)
+    if previous_config := os.environ.get("DB_WORKBENCH_LEGACY_FIXTURE_CONFIG"):
+        old_fixture = json.loads(Path(previous_config).read_text(encoding="utf-8"))["executable"]
+        if executable is None:
+            raise ValueError("An exact current native fixture is required for upgrade verification")
+        evidence["previous_catalog_upgrade"] = run_upgrade(old_fixture, executable, env)
     with tempfile.TemporaryDirectory(prefix="db-workbench-remembered-") as isolated:
         env["DB_WORKBENCH_STATE_DIR"] = isolated
         # Every destructive relocation below concerns this private copy only.

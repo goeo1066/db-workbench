@@ -75,7 +75,20 @@ jobs:
         run: |
           cargo build --locked --release -p db-gpui
           python crates/db-gpui/tests/support/ci_native.py build
+      - name: Check out the published schema-v2 app for the upgrade fixture
+        uses: actions/checkout@v4
+        with:
+          repository: goeo1066/db-workbench
+          ref: 3bd91b4bddb85feef26387c7345126187db0eb33
+          path: workbench-schema-v2
+      - name: Compile the previous application workflow against matching sources
+        working-directory: workbench-schema-v2
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/db-workbench/target
+        run: python crates/db-gpui/tests/support/ci_native.py build
       - name: Run native integration and package extracted application
+        env:
+          DB_WORKBENCH_LEGACY_FIXTURE_CONFIG: ${{ github.workspace }}/workbench-schema-v2/target/gui-evidence/environment.json
         run: python ../jdbc-for-rust/scripts/ci_native.py --extra-command python scripts/verify_native.py --library-repo ../jdbc-for-rust
       - name: Build Windows Installer from the verified portable payload
         if: runner.os == 'Windows'
