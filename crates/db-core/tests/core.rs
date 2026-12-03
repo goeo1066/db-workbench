@@ -962,3 +962,41 @@ fn oracle_sid_rejects_credentials_properties_malformed_and_tcps_shortcuts() {
         assert!(p.validate().is_err());
     }
 }
+
+#[test]
+fn delayed_session_password_write_cannot_replace_a_changed_or_deleted_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("auth.db")).unwrap();
+    let mut cache = CredentialCache::default();
+    let mut old = profile(); old.secret_policy = SecretPolicy::UntilExit;
+    store.save_profile(&old).unwrap();
+    store.remember_password(&old, Credentials::new("synthetic-old"), &mut cache, &FailingSecrets).unwrap();
+    let mut current = old.clone(); current.username = "synthetic-new-user".into();
+    store.save_profile(&current).unwrap();
+    store.remember_password(&current, Credentials::new("synthetic-current"), &mut cache, &FailingSecrets).unwrap();
+    assert!(store.remember_password(&old, Credentials::new("late-success"), &mut cache, &FailingSecrets).is_err());
+    assert_eq!(store.saved_password(&current, &cache, &FailingSecrets).unwrap().unwrap().expose(), "synthetic-current");
+    assert!(store.saved_password(&old, &cache, &FailingSecrets).unwrap().is_none());
+    store.delete_profile(&current.id).unwrap();
+    assert!(store.remember_password(&current, Credentials::new("after-delete"), &mut cache, &FailingSecrets).is_err());
+    assert!(store.saved_password(&current, &cache, &FailingSecrets).unwrap().is_none());
+}
+
+#[test]
+fn failed_secure_store_write_preserves_the_previous_saved_value() {
+    struct FailSet<'a>(&'a MemorySecrets);
+    impl SecretStore for FailSet<'_> {
+        fn get(&self, key: &str) -> CoreResult<Option<Credentials>> { self.0.get(key) }
+        fn set(&self, _: &str, _: &Credentials) -> CoreResult<()> { Err(CoreError::SecretStore) }
+        fn delete(&self, key: &str) -> CoreResult<()> { self.0.delete(key) }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("auth.db")).unwrap();
+    let mut cache = CredentialCache::default();
+    let secrets = MemorySecrets(Mutex::new(BTreeMap::new()));
+    let mut p = profile(); p.secret_policy = SecretPolicy::OsStore;
+    store.save_profile(&p).unwrap();
+    store.remember_password(&p, Credentials::new("synthetic-original"), &mut cache, &secrets).unwrap();
+    assert!(store.remember_password(&p, Credentials::new("synthetic-replacement"), &mut cache, &FailSet(&secrets)).is_err());
+    assert_eq!(store.saved_password(&p, &cache, &secrets).unwrap().unwrap().expose(), "synthetic-original");
+}
