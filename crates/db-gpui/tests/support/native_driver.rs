@@ -246,6 +246,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
         remembered_case(&h, cx, &phase).await?;
         return finish_phase(&h, &phase, cx);
     }
+    if phase == "routine" {
+        routine_panel_fixture(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "postgres" {
         postgres_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
@@ -1066,7 +1070,7 @@ pub fn native_test_main() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&root).expect("isolated test directory");
-    for phase in ["storage-retry", "flow", "restore", "verify-theme"] {
+    for phase in ["routine", "storage-retry", "flow", "restore", "verify-theme"] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--phase", phase])
             .env("DB_WORKBENCH_STATE_DIR", &root)

@@ -1304,6 +1304,13 @@ impl Workbench {
     }
 
     fn fetch_next(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab_mut()
+            && tab.oracle_results.is_some()
+        {
+            Self::fetch_routine_page(tab, false);
+            cx.notify();
+            return;
+        }
         let result = self.active_tab().and_then(|tab| tab.result_id);
         if let Some(result_id) = result {
             self.submit_active(
@@ -1998,7 +2005,13 @@ impl Workbench {
                 });
         }
         if action.as_any().is::<FetchNext>() {
-            return ready && tab.is_some_and(|tab| tab.result_id.is_some());
+            return ready
+                && tab.is_some_and(|tab| {
+                    tab.routine_has_page()
+                        || (tab.oracle_results.is_none()
+                            && tab.oracle_form.is_none()
+                            && tab.result_id.is_some())
+                });
         }
         if action.as_any().is::<Connect>() {
             return !connected

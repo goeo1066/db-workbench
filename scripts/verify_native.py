@@ -63,6 +63,7 @@ if __name__=='__main__':
             'DB_WORKBENCH_JAVA': str(resources / 'runtime/bin' / ('java.exe' if os.name == 'nt' else 'java')),
             'DB_WORKBENCH_WORKER': str(resources / 'worker/jdbc-worker.jar'),
             'DB_WORKBENCH_TEST_SQLITE_JAR': os.environ['JDBC_TEST_SQLITE_JAR'],
+            'DB_WORKBENCH_TEST_CALLABLE_JAR': str((library/'target/test-fixtures/jdbc-fixtures.jar').resolve()),
         }), encoding='utf-8')
         subprocess.run([sys.executable, str(gui_runner), 'run'], cwd=ROOT, check=True)
         report['native_sqlite_worksheet'] = json.loads((gui_evidence / 'result.json').read_text(encoding='utf-8'))

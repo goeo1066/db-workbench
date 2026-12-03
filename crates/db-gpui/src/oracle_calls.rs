@@ -222,6 +222,16 @@ impl RoutineResults {
 }
 
 impl QueryTab {
+    pub(super) fn routine_has_page(&self) -> bool {
+        self.oracle_results.as_ref().is_some_and(|results| {
+            !results.failed
+                && matches!(
+                    results.outputs.get(results.active).map(|out| &out.value),
+                    Some(RoutineValue::Cursor { open: true, .. })
+                )
+        })
+    }
+
     pub(super) fn visible_result_grid(&self) -> Option<&Entity<TableState<ResultGrid>>> {
         if let Some(results) = &self.oracle_results {
             return match results.outputs.get(results.active).map(|out| &out.value) {
@@ -246,7 +256,9 @@ impl Workbench {
             return;
         }
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("SCHEMA.PACKAGE.ROUTINE"));
-        name.focus_handle(cx).focus(window, cx);
+        let focus = name.focus_handle(cx);
+        focus.focus(window, cx);
+        window.on_next_frame(move |window, cx| focus.focus(window, cx));
         tab.oracle_form = Some(RoutineForm {
             name,
             has_return: false,
@@ -256,7 +268,7 @@ impl Workbench {
         cx.notify();
     }
 
-    fn confirm_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else { return };
         let Some(form) = &tab.oracle_form else { return };
         if tab.busy || tab.worker.is_none() {
@@ -373,7 +385,7 @@ impl Workbench {
         Self::fetch_routine_page(tab, true);
     }
 
-    fn fetch_routine_page(tab: &mut QueryTab, initial_only: bool) {
+    pub(super) fn fetch_routine_page(tab: &mut QueryTab, initial_only: bool) {
         let Some(results) = &tab.oracle_results else {
             return;
         };
@@ -466,7 +478,7 @@ impl Workbench {
         }
     }
 
-    fn exit_routine(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn exit_routine(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab_mut() else {
             return;
         };
