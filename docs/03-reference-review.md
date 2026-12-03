@@ -221,3 +221,7 @@ Windows Installer는 배포자 인증서로 MSI에 서명할 수 있다. 이 미
 DataGrip의 Data Sources and Drivers 대화상자는 드라이버 파일과 기본 설정을 한 곳에서 정의하고 데이터 소스가 해당 드라이버를 선택하게 한다. DB Workbench도 연결별 접속 정보와 재사용할 드라이버 구성을 나눈다. [DataGrip 공식 안내](https://www.jetbrains.com/help/datagrip/data-sources-and-drivers-dialog.html)
 
 DBeaver의 Driver Manager는 드라이버에 하나 이상의 로컬 JAR과 JDBC 클래스를 등록할 수 있다. Oracle SQL Developer에는 추가 JDBC 드라이버를 애플리케이션 환경설정에 등록하는 방식이 있다. DB Workbench는 여기에 DBMS별 기본값과 기존 연결별 버전 고정을 함께 제공한다. [DBeaver Driver Manager](https://dbeaver.com/docs/dbeaver/Driver-Manager/) · [Oracle SQL Developer 환경설정](https://docs.oracle.com/en/database/oracle/sql-developer/24.3/rptug/sql-developer-concepts-usage.html)
+
+## 주요 클라이언트의 기능 목록과 우선순위
+
+[4개 제품의 18개 작업별 비교](CLIENT-COMPARISON.ko.md)는 DataGrip, DBeaver, Oracle SQL Developer, Postico 2의 문서 근거와 DB Workbench 공개판의 격차를 함께 보여준다. 자동완성·내보내기·편집을 출시 기능과 구분하고, 기존의 입력 지연·데이터 보존 시험을 새 기능의 합격 기준에 반영했다.
