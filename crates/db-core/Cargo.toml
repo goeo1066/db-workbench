@@ -19,6 +19,7 @@ directories = "6"
 zeroize = "1"
 url = "2"
 percent-encoding = "2"
+sqlparser = { version = "=0.64.0", default-features = false, features = ["std"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 keyring = { version = "=3.6.3", features = ["apple-native", "windows-native"] }
