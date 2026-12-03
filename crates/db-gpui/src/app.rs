@@ -149,6 +149,7 @@ mod oracle_calls {
     include!("oracle_calls.rs");
 }
 use oracle_calls::{RoutineForm, RoutineResults};
+include!("multicaret.rs");
 
 pub struct Workbench {
     drivers: Vec<core::DriverDefinition>,
@@ -307,6 +308,7 @@ impl Workbench {
         self.next_tab_id += 1;
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
+                .worksheet_multicaret(true)
                 .language("sql")
                 .soft_wrap(false)
                 .line_number(true)
@@ -1224,6 +1226,14 @@ impl Workbench {
             return;
         }
         let editor = tab.editor.read(cx);
+        if editor.selection_count() > 1 {
+            self.message(
+                "Press Esc to keep one cursor before executing SQL.",
+                true,
+                cx,
+            );
+            return;
+        }
         let selection = editor.selected_range();
         let sql = if selection.is_empty() {
             editor.value().to_string()
@@ -1403,6 +1413,7 @@ impl Workbench {
                 .iter()
                 .find(|tab| {
                     tab.dirty
+                        && !tab.editor.read(cx).is_composing()
                         && tab.recovery_revision != tab.attempted_revision
                         && (tab
                             .edited_at
@@ -3287,7 +3298,7 @@ impl Workbench {
             .child(div().flex().items_center().justify_between().child(div().text_2xl().font_semibold().child("Find action"))
                 .child(Button::new("commands-close").ghost().label("Close").on_click(cx.listener(|this, _, window, cx| { this.show_commands = false; this.focus_query(window, cx); cx.notify(); }))))
             .child(Input::new(&self.command_search).aria_label("Find an action"))
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child("DataGrip-inspired shortcuts · Editor find: Cmd/Ctrl+F · Undo: Cmd/Ctrl+Z"))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(if cfg!(target_os="macos") { "Editor: Cmd+F Find · Cmd+Z Undo · Option+Shift+Click add/remove cursor · Ctrl+G next occurrence" } else { "Editor: Ctrl+F Find · Ctrl+Z Undo · Alt+Shift+Click add/remove cursor · Alt+J next occurrence" }))
             .children(crate::actions::registry().into_iter().enumerate().filter(|(_, entry)| entry.name.to_lowercase().contains(&filter)).map(|(index, entry)| {
                 let action = entry.action;
                 let enabled = self.action_allowed(action().as_ref(), cx);
@@ -3509,6 +3520,9 @@ impl Render for Workbench {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(|this, _: &ExecuteQuery, _, cx| this.execute(cx)))
+            .on_action(cx.listener(|this, _: &SelectNextOccurrence, window, cx| {
+                this.select_next_occurrence(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &CancelQuery, _, cx| this.cancel(cx)))
             .on_action(cx.listener(|this, _: &NewQuery, window, cx| this.new_tab(window, cx)))
             .on_action(cx.listener(|this, _: &CloseQuery, window, cx| {

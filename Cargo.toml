@@ -19,3 +19,6 @@ thiserror = "2"
 [workspace.metadata.windows-installer]
 # Three numeric fields for Windows Installer's major-upgrade comparison.
 product-version = "0.1.6"
+
+[patch.crates-io]
+gpui-base = { path = "vendor/gpui-base" }
