@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: goeo1066/jdbc-for-rust
-          ref: 3d1392a7cb98e174ba91c42267fedce4bdc77b9e
+          ref: eb147d5aa73fd41b47de2e5fc25a7c75c7a7f8c6
           path: jdbc-for-rust
           persist-credentials: false
       - uses: actions/setup-python@v5
