@@ -2813,7 +2813,7 @@ impl Workbench {
                     .child(Button::new(("remove-parameter", index)).ghost().xsmall().label("Remove").disabled(busy).on_click(cx.listener(move |this, _, _, cx| { if let Some(tab) = this.active_tab_mut() && index < tab.parameters.len() { tab.parameters.remove(index); } cx.notify(); })))))))
             .child(div().flex_1().min_h_0().child(v_resizable(("query-panes", tab_id))
                 .child(resizable_panel().size(px(300.)).size_range(px(140.)..px(1200.)).child(Editor::new(&editor).aria_label("SQL editor").size_full().text_size(px(self.preferences.editor_font_size))))
-                .child(resizable_panel().child(div().v_flex().size_full()
+                .child(resizable_panel().size_range(px(180.)..px(1200.)).child(div().v_flex().size_full()
                     .child(div().h_10().px_4().flex().items_center().gap_3().border_b_1().border_color(cx.theme().border).bg(cx.theme().muted.opacity(0.22))
                         .child(div().text_sm().font_semibold().child("Results"))
                         .child(div().text_xs().text_color(cx.theme().muted_foreground).child("READ ONLY"))

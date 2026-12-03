@@ -4,6 +4,10 @@ DB Workbench is a native desktop SQL client written in Rust. Each worksheet owns
 
 [한국어 사용 안내](docs/QUICKSTART.ko.md) · [기능별 검수 결과](docs/04-acceptance-review.md)
 
+![A SQLite worksheet and its result grid on Windows in dark mode](docs/screenshots/windows-dark.png)
+
+The worksheet shows a real SQLite aggregate over sample orders. [macOS light appearance](docs/screenshots/macos-light.png)
+
 ## Install the developer preview
 
 Use the archive for your operating system from [Releases](https://github.com/goeo1066/db-workbench/releases). On Apple Silicon, move the extracted app to Applications. On Windows x64, extract the app to an ASCII path such as `C:\Apps\DBWorkbench`. The bundled Java 17 launcher requires this for the installation directory. The macOS preview is ad hoc sealed and lacks Apple notarization. The Windows preview has no publisher signature. Database files, profiles and driver JARs can use Unicode paths.
