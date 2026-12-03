@@ -5,6 +5,7 @@ actions!(
     workbench,
     [
         ExecuteQuery,
+        SelectNextOccurrence,
         CancelQuery,
         NewQuery,
         CloseQuery,
@@ -49,6 +50,12 @@ impl ActionInfo {
 
 pub fn registry() -> Vec<ActionInfo> {
     vec![
+        ActionInfo {
+            name: "Add selection for next occurrence",
+            mac: "ctrl-g",
+            windows: "alt-j",
+            action: || Box::new(SelectNextOccurrence),
+        },
         ActionInfo {
             name: "Manage JDBC drivers",
             mac: "",

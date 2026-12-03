@@ -234,6 +234,10 @@ async fn native_case(h: NativeHarness, phase: String, cx: &mut AsyncApp) -> Resu
     if phase == "stability" || phase == "stability-restore" {
         return stability_case(&h, cx, phase == "stability-restore").await;
     }
+    if phase == "multicaret" {
+        multicaret_case(&h, cx).await?;
+        return finish_phase(&h, &phase, cx);
+    }
     if phase == "storage-retry" {
         storage_retry_case(&h, cx).await?;
         return finish_phase(&h, &phase, cx);
@@ -1065,10 +1069,16 @@ pub fn native_test_main() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&root).expect("isolated test directory");
-    for phase in ["storage-retry", "flow", "restore", "verify-theme"] {
+    for phase in ["storage-retry", "flow", "restore", "verify-theme", "multicaret"] {
+        let phase_state = if phase == "multicaret" {
+            root.join("multicaret")
+        } else {
+            root.clone()
+        };
+        std::fs::create_dir_all(&phase_state).expect("isolated phase directory");
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--phase", phase])
-            .env("DB_WORKBENCH_STATE_DIR", &root)
+            .env("DB_WORKBENCH_STATE_DIR", &phase_state)
             .stdout(std::process::Stdio::inherit())
             .stderr(std::process::Stdio::inherit())
             .spawn()
@@ -1090,7 +1100,7 @@ pub fn native_test_main() {
         }
         let output = child.wait_with_output().expect("phase output");
         print!("{}", String::from_utf8_lossy(&output.stdout));
-        if !output.status.success() || !root.join(format!("{phase}.done")).is_file() {
+        if !output.status.success() || !phase_state.join(format!("{phase}.done")).is_file() {
             eprintln!("{}", String::from_utf8_lossy(&output.stderr));
             panic!(
                 "Native phase {phase} failed; state retained at {}",
