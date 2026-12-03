@@ -43,3 +43,5 @@ See [native packaging](docs/PACKAGING.md) for assembly and package verification,
 [Goals and tests](docs/01-goals-and-tests.md) · [Detailed product specification](docs/02-product-spec.md) · [DataGrip, DBeaver, SQL Developer and Postico design references](docs/03-reference-review.md)
 
 MIT license. JDBC drivers remain subject to their respective licenses.
+
+The [worksheet endurance report](docs/STABILITY.md) covers five hours of local Apple Silicon input and four hours each on hosted macOS and Windows. It includes exact recovery, input timing and separate native/JVM memory measurements.
