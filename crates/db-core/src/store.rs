@@ -1,3 +1,5 @@
+#[path = "driver_catalog.rs"]
+mod driver_catalog;
 #[path = "recovery.rs"]
 mod recovery;
 pub use recovery::RecoverySession;
@@ -165,7 +167,7 @@ impl Store {
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(storage)?;
-        if version > 2 {
+        if version > 3 {
             return Err(CoreError::Storage(
                 "State database belongs to a newer version; it was not modified".into(),
             ));
@@ -188,7 +190,7 @@ impl Store {
                 }
                 tx.execute_batch("CREATE TABLE profiles(id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE preferences(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL); CREATE TABLE secret_deletions(credential_key TEXT PRIMARY KEY); CREATE TABLE keybindings(action TEXT PRIMARY KEY, chord TEXT NOT NULL);").map_err(storage)?;
                 tx.execute_batch(DRAFT_SCHEMA).map_err(storage)?;
-            } else if current != 2 {
+            } else if current != 2 && current != 3 {
                 return Err(storage("schema changed during initialization"));
             }
             tx.commit().map_err(storage)?;
@@ -214,10 +216,28 @@ impl Store {
                 .map_err(storage)?;
             if current == 1 {
                 tx.execute_batch(DRAFT_SCHEMA).map_err(storage)?;
-            } else if current != 2 {
+            } else if current != 2 && current != 3 {
                 return Err(storage("schema changed during migration"));
             }
             tx.commit().map_err(storage)?;
+        }
+        if version < 3 {
+            if version != 0 {
+                let backup_path =
+                    path.with_added_extension(format!("v2-{}.bak", uuid::Uuid::new_v4()));
+                let mut options = fs::OpenOptions::new();
+                options.create_new(true).write(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                options.open(&backup_path).map_err(storage)?;
+                connection
+                    .backup(rusqlite::MAIN_DB, &backup_path, None)
+                    .map_err(storage)?;
+            }
+            driver_catalog::migrate(&mut connection)?;
         }
         connection
             .pragma_update(None, "secure_delete", true)
@@ -253,8 +273,12 @@ impl Store {
         &self.path
     }
     pub fn profiles(&self) -> CoreResult<Vec<Profile>> {
-        let mut statement = self
-            .connection
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.connection,
+            rusqlite::TransactionBehavior::Deferred,
+        )
+        .map_err(storage)?;
+        let mut statement = tx
             .prepare("SELECT body FROM profiles ORDER BY id")
             .map_err(storage)?;
         let rows = statement
@@ -263,8 +287,7 @@ impl Store {
         let mut profiles = Vec::new();
         for row in rows {
             let profile: Profile = serde_json::from_str(&row.map_err(storage)?).map_err(storage)?;
-            profile.validate()?;
-            profiles.push(profile);
+            profiles.push(driver_catalog::resolve(&tx, &profile)?);
         }
         profiles.sort_by_key(|a| a.name.to_lowercase());
         Ok(profiles)
@@ -274,37 +297,17 @@ impl Store {
     }
     /// Return the saved profile with its registered credential binding.
     pub fn save_registered_profile(&mut self, profile: &Profile) -> CoreResult<Profile> {
-        profile.validate()?;
-        let mut profile = profile.clone();
-        for jar in &mut profile.driver_jars {
-            jar.credential_path = None;
-        }
         let tx = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
-        if let Some(old) = registered_profile(&tx, &profile.id)? {
-            if old.secret_policy == profile.secret_policy
-                && profile.secret_policy != SecretPolicy::Never
-                && old.same_credential_target(&profile)
-            {
-                for (jar, previous) in profile.driver_jars.iter_mut().zip(&old.driver_jars) {
-                    let original = previous.credential_path.as_ref().unwrap_or(&previous.path);
-                    if &jar.path != original {
-                        jar.credential_path = Some(original.clone());
-                    }
-                }
-            }
-            if old.secret_policy == SecretPolicy::OsStore
-                && (old.credential_key() != profile.credential_key()
-                    || profile.secret_policy != SecretPolicy::OsStore)
-            {
-                tx.execute(
-                    "INSERT OR IGNORE INTO secret_deletions VALUES(?1)",
-                    [old.credential_key()],
-                )
-                .map_err(storage)?;
-            }
+        let old = registered_profile(&tx, &profile.id)?;
+        let mut profile = driver_catalog::bind_for_save(&tx, profile, old.as_ref())?;
+        for jar in &mut profile.driver_jars {
+            jar.credential_path = None;
+        }
+        if let Some(old) = old {
+            driver_catalog::preserve_credentials(&tx, &old, &mut profile)?;
         }
         let body = serde_json::to_string(&profile).map_err(storage)?;
         tx.execute(
