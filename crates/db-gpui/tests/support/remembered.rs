@@ -443,6 +443,8 @@ async fn relocate_remembered_driver(h: &NativeHarness, cx: &mut AsyncApp) -> Res
     .await?;
     retained_form_secret(h, cx, "")?;
     h.update(cx, |view, window, cx| {
+        // The actual local-JAR option is required for migrated managed profiles.
+        view.select_driver(None, window, cx);
         let form = view.form.as_ref().unwrap();
         let length = form.jars.read(cx).value().encode_utf16().count();
         let mut input = ElementInputHandler::new(window.bounds(), form.jars.clone());

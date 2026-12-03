@@ -11,13 +11,15 @@ import sys
 import tempfile
 import time
 
+from check_driver_catalog import run_catalog
+
 ROOT = Path(__file__).resolve().parents[1]
 SUCCESS = "PASS native PostgreSQL verify-full"
 
 
 def run(runtime: Path, executable: Path | None, report: Path | None):
     env = dict(os.environ)
-    for name in ("JDBC_TEST_URL", "JDBC_TEST_USER", "JDBC_TEST_PASSWORD", "JDBC_TEST_DRIVER_JAR", "JDBC_TEST_SSLROOTCERT"):
+    for name in ("JDBC_TEST_URL", "JDBC_TEST_USER", "JDBC_TEST_PASSWORD", "JDBC_TEST_DRIVER_JAR", "JDBC_TEST_SQLITE_JAR", "JDBC_TEST_SSLROOTCERT"):
         if not env.get(name):
             raise ValueError(f"Missing fixture variable {name}")
     if not env["JDBC_TEST_URL"].startswith(("jdbc:postgresql://localhost:", "jdbc:postgresql://127.0.0.1:")):
@@ -49,6 +51,7 @@ def run(runtime: Path, executable: Path | None, report: Path | None):
     subprocess.run(["cargo", "test", "--locked", "-p", "db-core", "--test", "native_secrets",
                     "native_secret_survives_fresh_process", "--", "--ignored", "--exact"],
                    cwd=ROOT, env=env, check=True, timeout=120)
+    evidence["driver_catalog"] = run_catalog(env, executable)
     with tempfile.TemporaryDirectory(prefix="db-workbench-remembered-") as isolated:
         env["DB_WORKBENCH_STATE_DIR"] = isolated
         # Every destructive relocation below concerns this private copy only.
