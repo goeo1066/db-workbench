@@ -80,6 +80,8 @@ async fn hosted_copy(h: &NativeHarness, cx: &mut AsyncApp, expected: &str) -> Re
 
 async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), String> {
     use gpui_kit::component::table::TableDelegate;
+    h.update(cx, |_, window, _| window.resize(size(px(900.), px(850.))))?;
+    h.frame(cx)?;
     let columns = (0..80)
         .map(|column| format!("i * 1000 + {column} AS c{column}"))
         .collect::<Vec<_>>()
@@ -121,6 +123,10 @@ async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
         })?,
         "Row cap status, cursor closure and displayed result model disagree",
     )?;
+    // Native resize/layout callbacks are asynchronous; allow one event-loop turn
+    // before reading virtualization state, without pumping frames while waiting on JDBC.
+    cx.background_executor().timer(Duration::from_millis(150)).await;
+    h.frame(cx)?;
     let initial = h.update(cx, |view, _, cx| {
         let table = view.active_tab().unwrap().grid.read(cx);
         (
@@ -128,6 +134,7 @@ async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
             table.visible_range().cols().clone(),
         )
     })?;
+    println!("MEASURE initial virtual ranges: {initial:?}");
     require(
         !initial.0.is_empty()
             && initial.0.len() < 1000
@@ -330,16 +337,25 @@ async fn grid_workflow(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), Strin
 }
 
 async fn hosted_screenshots(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), String> {
+    h.sql(cx, "WITH orders(customer_id, region, quantity, price) AS (\n  VALUES (1, 'Seoul', 3, 24.5), (1, 'Tokyo', 2, 39.0),\n         (1, 'Seoul', 4, 18.0), (1, 'London', 5, 21.0),\n         (1, 'Paris', 2, 45.0)\n)\nSELECT o.region, count(*) AS orders,\n       sum(o.quantity) AS units,\n       sum(o.quantity * o.price) AS revenue\nFROM orders o JOIN e2e_items i ON i.id = o.customer_id\nGROUP BY o.region\nORDER BY revenue DESC").await?;
+    require(h.rows(cx)?.len() == 4, "Screenshot aggregate fixture did not produce four real rows")?;
     if !hosted_runner() {
         println!("NOT_RUN own-window screenshots: hosted runners only");
         return Ok(());
     }
-    for name in ["light", "dark"] {
+    h.update(cx, |_, window, _| window.resize(size(px(1044.), px(900.))))?;
+    for name in ["light", "dark", "dark-narrow"] {
         if name == "dark" {
             h.action(cx, ToggleTheme).await?;
             h.wait(cx, "screenshot dark theme", |view, cx| {
                 !view.storage_busy && cx.theme().is_dark()
             }).await?;
+        }
+        if name == "dark-narrow" {
+            h.update(cx, |view, window, cx| {
+                window.resize(size(px(900.), px(850.)));
+                view.active_tab().unwrap().grid.update(cx, |table, cx| table.set_selected_col(2, cx));
+            })?;
         }
         h.frame(cx)?;
         cx.background_executor().timer(Duration::from_millis(150)).await;
@@ -354,6 +370,7 @@ async fn hosted_screenshots(h: &NativeHarness, cx: &mut AsyncApp) -> Result<(), 
             Err(error) => println!("UNAVAILABLE {name} screenshot: {error}"),
         }
     }
+    h.update(cx, |_, window, _| window.resize(size(px(900.), px(850.))))?;
     h.action(cx, ToggleTheme).await?;
     h.wait(cx, "restore light after screenshots", |view, cx| {
         !view.storage_busy && !cx.theme().is_dark()
